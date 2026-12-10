@@ -31,8 +31,7 @@ pub struct Monitor {
 }
 
 impl Monitor {
-    /// `audible` off: the app still plays into the virtual sink, silently, as into the cable on Windows.
-    pub fn start(_rate: u32, _channels: u16, _gain: f32, app_pid: u32, audible: bool) -> Option<Monitor> {
+    pub fn start(_rate: u32, _channels: u16, _gain: f32, app_pid: u32) -> Option<Monitor> {
         let volume = Arc::new(AtomicU32::new(f32::NAN.to_bits()));
         let stop = Arc::new(AtomicBool::new(false));
         let state = Arc::new(MonitorState::default());
@@ -42,7 +41,7 @@ impl Monitor {
             .name("monitor".into())
             .spawn(move || {
                 // Logged here: a monitor that ends during a run leaves the app on the speakers.
-                if let Err(e) = run(app_pid, audible, &v, &st, &s, &ready_tx) {
+                if let Err(e) = run(app_pid, &v, &st, &s, &ready_tx) {
                     crate::log!("monitor: {e}");
                     let _ = ready_tx.send(Err(e));
                 }
@@ -74,7 +73,7 @@ impl Drop for Monitor {
     }
 }
 
-fn run(app_pid: u32, audible: bool, volume: &AtomicU32, state: &MonitorState, stop: &AtomicBool, ready: &mpsc::Sender<Result<(), String>>) -> Result<(), String> {
+fn run(app_pid: u32, volume: &AtomicU32, state: &MonitorState, stop: &AtomicBool, ready: &mpsc::Sender<Result<(), String>>) -> Result<(), String> {
     let conn = Conn::new()?;
     let mut home = conn.graph().default_sink.ok_or("no default output device")?;
     let args = format!(
@@ -126,7 +125,7 @@ fn run(app_pid: u32, audible: bool, volume: &AtomicU32, state: &MonitorState, st
                 applied = applied.map(|(_, m)| (level, m));
             }
         }
-        let want = (f32::from_bits(volume.load(Ordering::Relaxed)), muted || !audible);
+        let want = (f32::from_bits(volume.load(Ordering::Relaxed)), muted);
         if applied != Some(want) {
             conn.set_volume_mute(out, want.0, want.1)?;
             applied = Some(want);
@@ -180,7 +179,7 @@ mod tests {
         while !tree(player.id()).iter().any(|p| std::fs::read_to_string(format!("/proc/{p}/comm")).is_ok_and(|c| c.trim() == "pacat")) {
             std::thread::sleep(Duration::from_millis(10));
         }
-        let monitor = Monitor::start(48_000, 2, 1.0, player.id(), false).expect("monitor");
+        let monitor = Monitor::start(48_000, 2, 1.0, player.id()).expect("monitor");
         while player.try_wait().unwrap().is_none() {
             conn.mainloop.loop_().iterate(pw::loop_::Timeout::Finite(Duration::from_millis(10)));
         }

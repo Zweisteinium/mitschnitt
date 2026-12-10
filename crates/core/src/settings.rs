@@ -63,12 +63,12 @@ pub struct Settings {
     /// Encoder "Mitschnitt <version>" and a comment on where the file came from and how it arrived.
     pub mark_files: bool,
     pub protect_media_keys: bool,
-    /// Windows only. Its volume is the app's Windows mixer entry, which Windows remembers, so it isn't stored here.
-    pub monitor: bool,
     /// Keep a recording in the output folder after Echolot took it.
     pub keep_echolot_copies: bool,
     /// The token is in the credential store.
     pub echolot_url: String,
+    /// Song texts from LRCLIB in the files' tags (the song's artist, title, album and length go there).
+    pub lyrics: bool,
 }
 
 impl Default for Settings {
@@ -83,9 +83,9 @@ impl Default for Settings {
             skip_existing: true,
             mark_files: true,
             protect_media_keys: true,
-            monitor: true,
             keep_echolot_copies: true,
             echolot_url: String::new(),
+            lyrics: false,
         }
     }
 }

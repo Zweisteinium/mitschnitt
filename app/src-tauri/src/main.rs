@@ -173,6 +173,14 @@ fn open(target: String) -> Result<(), String> {
     mitschnitt_core::desktop::open(&target)
 }
 
+/// The system's folder picker, opened at `start`.
+#[tauri::command]
+async fn pick_folder(app: tauri::AppHandle, start: String) -> Option<String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = app.dialog().file().set_directory(start).blocking_pick_folder()?;
+    picked.into_path().ok().map(|p| p.to_string_lossy().into_owned())
+}
+
 #[tauri::command]
 fn play(file: String) -> Result<(), String> {
     mitschnitt_core::desktop::open_link(&file)
@@ -213,6 +221,7 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(App { engine: Mutex::new(None), settings: Mutex::new(settings), for_queue: AtomicBool::new(false) })
         .manage(echolot::Echolot::default())
         .setup(|app| {
@@ -256,6 +265,7 @@ fn main() {
             fix,
             open,
             open_log,
+            pick_folder,
             play,
             platform,
             history,

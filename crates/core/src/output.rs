@@ -62,6 +62,9 @@ fn m4a_tags(path: &Path, tags: &Tags) -> Result<(), String> {
     if !tags.encoder.is_empty() {
         tag.set_encoder(&tags.encoder);
     }
+    if !tags.lyrics.is_empty() {
+        tag.set_lyrics(&tags.lyrics);
+    }
     if let Some(cover) = &tags.cover {
         tag.set_artwork(if cover.mime == "image/png" { Img::png(cover.data.clone()) } else { Img::jpeg(cover.data.clone()) });
     }
@@ -140,6 +143,10 @@ fn id3_tags(tags: &Tags) -> id3::Tag {
     if !tags.encoder.is_empty() {
         tag.set_text("TSSE", &tags.encoder);
     }
+    if !tags.lyrics.is_empty() {
+        // "XXX": the language is unknown.
+        tag.add_frame(id3::frame::Lyrics { lang: "XXX".into(), description: String::new(), text: tags.lyrics.clone() });
+    }
     if let Some(cover) = &tags.cover {
         tag.add_frame(id3::frame::Picture {
             mime_type: cover.mime.to_owned(),
@@ -192,6 +199,7 @@ pub fn read_tags(path: &Path) -> Result<Vec<(String, String)>, String> {
                     (_, id3::Content::Picture(p)) => add("COVER", image(&p.mime_type, &p.data)),
                     (_, id3::Content::ExtendedText(t)) => add(&t.description, t.value.clone()),
                     (_, id3::Content::Comment(c)) => add("COMMENT", c.text.clone()),
+                    (_, id3::Content::Lyrics(l)) => add("LYRICS", l.text.clone()),
                     (id, content) => add(ID3.iter().find(|(i, _)| *i == id).map_or(id, |(_, k)| k), content.to_string()),
                 }
             }
@@ -238,7 +246,7 @@ pub fn read_tags(path: &Path) -> Result<Vec<(String, String)>, String> {
 }
 
 const ID3: [(&str, &str); 7] = [("TIT2", "TITLE"), ("TPE1", "ARTIST"), ("TALB", "ALBUM"), ("TPE2", "ALBUMARTIST"), ("TRCK", "TRACKNUMBER"), ("TPOS", "DISCNUMBER"), ("TSSE", "ENCODER")];
-const M4A: [(&str, &str); 6] = [("©nam", "TITLE"), ("©ART", "ARTIST"), ("©alb", "ALBUM"), ("aART", "ALBUMARTIST"), ("©too", "ENCODER"), ("©cmt", "COMMENT")];
+const M4A: [(&str, &str); 7] = [("©nam", "TITLE"), ("©ART", "ARTIST"), ("©alb", "ALBUM"), ("aART", "ALBUMARTIST"), ("©too", "ENCODER"), ("©cmt", "COMMENT"), ("©lyr", "LYRICS")];
 
 /// "JPEG · 300 × 300 · 45 KB"
 fn image(mime: &str, data: &[u8]) -> String {
@@ -429,6 +437,7 @@ mod tests {
             extra: vec![("ISRC".into(), "DEUM72401234".into())],
             encoder: "Mitschnitt 1.0".into(),
             comment: "Recorded from Spotify on 2026-11-05: bit-exact, 16-bit".into(),
+            lyrics: "[00:01.00] First line\n[00:02.50] Second line".into(),
             ..track()
         };
         let m4a = crate::m4a::supports(true).then_some(Format::Alac);
@@ -436,9 +445,9 @@ mod tests {
             let path = write(&second_of_sound(16), &tags, &settings, format).unwrap();
             let read = read_tags(&path).unwrap();
             let value = |key: &str| read.iter().filter(|(k, _)| k == key).map(|(_, v)| v.as_str()).collect::<Vec<_>>().join(" | ");
-            let got = ["TITLE", "ARTIST", "ALBUM", "ALBUMARTIST", "TRACKNUMBER", "DISCNUMBER", "ISRC", "ENCODER", "COMMENT", "COVER"].map(value);
+            let got = ["TITLE", "ARTIST", "ALBUM", "ALBUMARTIST", "TRACKNUMBER", "DISCNUMBER", "ISRC", "ENCODER", "COMMENT", "LYRICS", "COVER"].map(value);
             let artists = value("ARTISTS");
-            assert_eq!(got, ["What? Now", "AC/DC", "Live: 1991", "AC/DC", "3", "2", "DEUM72401234", "Mitschnitt 1.0", "Recorded from Spotify on 2026-11-05: bit-exact, 16-bit", "JPEG · 64 × 64 · 1 KB"], "{format:?}");
+            assert_eq!(got, ["What? Now", "AC/DC", "Live: 1991", "AC/DC", "3", "2", "DEUM72401234", "Mitschnitt 1.0", "Recorded from Spotify on 2026-11-05: bit-exact, 16-bit", "[00:01.00] First line\n[00:02.50] Second line", "JPEG · 64 × 64 · 1 KB"], "{format:?}");
             assert!(artists == "AC | DC" || artists == "AC; DC", "{format:?}: {artists}");
         }
         std::fs::remove_dir_all(dir).unwrap();

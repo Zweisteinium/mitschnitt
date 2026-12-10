@@ -74,9 +74,9 @@ const settings: Settings = {
   skip_existing: true,
   mark_files: true,
   protect_media_keys: true,
-  monitor: true,
   keep_echolot_copies: true,
   echolot_url: "https://echolot.example.org",
+  lyrics: false,
 };
 
 const checks: Check[] = [

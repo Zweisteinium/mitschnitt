@@ -83,9 +83,10 @@ before it reaches the file. You wouldn't hear most of it, but the file would no 
 | Playback → Automix | Off | blends song transitions |
 | Exclusive mode (Windows) | Off | nothing can be recorded |
 
-The Setup tab checks all of them except crossfade, which Spotify 1.3.4 moved out of its settings file. Please check
-that one yourself. If the settings file gains a setting Mitschnitt doesn't know, or two recordings in a row don't
-arrive bit-exact, a banner asks you to look at these settings.
+The Setup tab checks all of them. Spotify is moving some out of its settings file into a new store (crossfade since
+1.3.4, streaming quality since 1.3.13), where Mitschnitt reads them on Windows. On Linux the Setup tab marks moved
+settings to check by hand. When Spotify moves a setting Mitschnitt knows, a short note says so. If Spotify changes something Mitschnitt
+doesn't know, or two recordings in a row don't arrive bit-exact, a banner asks you to look at these settings.
 
 ## Good to know
 
@@ -127,7 +128,8 @@ lossy), which Echolot judges with its own spectrum check. A damaged recording is
 
 While a song records, Spotify is set to repeat it. The pause before the repeat proves where the song ends, even on
 gapless albums, and your repeat setting comes back afterwards. If crossfade is on, Mitschnitt hears it, pauses the
-list and asks you to turn it off.
+list and asks you to turn it off. On Windows Spotify's own volume is set to 100 % before each song: below that every
+sample changes, and Spotify shows its volume nowhere Mitschnitt could check it.
 
 You can keep using your PC meanwhile. When Spotify grabs the focus for a new song, Mitschnitt gives it back to your
 window. On Linux that works on KDE and with X11, on other Wayland desktops only Spotify is kept in the background.

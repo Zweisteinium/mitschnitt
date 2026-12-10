@@ -26,6 +26,8 @@ pub struct Tags {
     /// Empty when files aren't marked as Mitschnitt's.
     pub encoder: String,
     pub comment: String,
+    /// Song text, time-synced (LRC) when available.
+    pub lyrics: String,
 }
 
 impl Tags {
@@ -34,7 +36,7 @@ impl Tags {
         let text = [("TITLE", &self.title), ("ARTIST", &self.artist), ("ALBUM", &self.album), ("ALBUMARTIST", &self.album_artist)];
         let numbers = [("TRACKNUMBER", self.track_number), ("DISCNUMBER", self.disc_number)];
         let artists = self.artists.iter().filter(|_| self.artists.len() > 1).map(|a| ("ARTISTS", a.clone()));
-        let rest = self.extra.iter().map(|(k, v)| (k.as_str(), v.clone())).chain([("COMMENT", self.comment.clone()), ("ENCODER", self.encoder.clone())]);
+        let rest = self.extra.iter().map(|(k, v)| (k.as_str(), v.clone())).chain([("COMMENT", self.comment.clone()), ("ENCODER", self.encoder.clone()), ("LYRICS", self.lyrics.clone())]);
         let numbers = numbers.into_iter().filter(|(_, n)| *n > 0).map(|(k, n)| (k, n.to_string()));
         text.into_iter().map(|(k, v)| (k, v.clone())).chain(artists).chain(numbers).chain(rest).filter(|(_, v)| !v.is_empty()).collect()
     }

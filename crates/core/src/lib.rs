@@ -11,6 +11,7 @@ pub mod engine;
 pub mod flac;
 pub mod history;
 pub mod log;
+pub mod lyrics;
 pub mod media;
 pub mod monitor;
 mod ogg_opus;

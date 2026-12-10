@@ -8,14 +8,14 @@
   const s = $derived(session.settings);
   type Choice = { value: Format; label: string; note: string; needs?: "alac" | "aac" };
   const losslessFormats: Choice[] = [
-    { value: "flac", label: "FLAC", note: "Every sample as it arrived – 16-bit for 16-bit masters, else 24-bit. Plays almost everywhere but Apple Music." },
-    { value: "alac", label: "ALAC", note: "Lossless like FLAC, as .m4a for Apple Music and iPhone.", needs: "alac" },
+    { value: "flac", label: "FLAC", note: "Lossless, 16 or 24 bit like the master. Plays everywhere except Apple Music." },
+    { value: "alac", label: "ALAC", note: "Lossless .m4a for Apple Music and iPhone.", needs: "alac" },
   ];
   const lossyFormats: Choice[] = [
-    { value: "flac", label: "FLAC", note: "Keeps the stream exactly as it arrived, about four times the size of Opus." },
-    { value: "opus", label: "Opus", note: "256 kbit/s – the best sound per size. Plays in VLC, foobar2000, browsers and on Android; not in Apple Music." },
-    { value: "aac", label: "AAC", note: "192 kbit/s .m4a – plays everywhere, Apple and car stereos too.", needs: "aac" },
-    { value: "mp3", label: "MP3", note: "320 kbit/s – plays on anything, the weakest sound of these at its size." },
+    { value: "flac", label: "FLAC", note: "Exactly as streamed, about 4× the size of Opus." },
+    { value: "opus", label: "Opus", note: "256 kbit/s. Plays in VLC, foobar2000, browsers and on Android, not in Apple Music." },
+    { value: "aac", label: "AAC", note: "192 kbit/s .m4a. Plays on Apple devices and most car stereos.", needs: "aac" },
+    { value: "mp3", label: "MP3", note: "320 kbit/s. Plays on anything, but larger for the same sound." },
   ];
   const extOf: Record<Format, string> = { flac: "flac", alac: "m4a", opus: "opus", aac: "m4a", mp3: "mp3" };
 
@@ -58,6 +58,13 @@
         <span class="name mono">Folder</span>
         <div class="row">
           <input value={s.out_dir} onchange={(e) => set("out_dir", e.currentTarget.value)} spellcheck="false" />
+          <button
+            class="btn"
+            onclick={async (e) => {
+              e.preventDefault();
+              const dir = await api.pickFolder(s.out_dir);
+              if (dir) set("out_dir", dir);
+            }}>Choose…</button>
           <button class="btn" onclick={() => api.open(s.out_dir)}>Open</button>
         </div>
       </label>
@@ -66,8 +73,7 @@
       {@render choose(s, "lossy_format", "Lossy songs", lossyFormats)}
       {#if s.lossy_format !== "flac"}
         <p class="info">
-          Spotify streams these lossy already, or their master was made from a lossy file. Saving them as {lossyFormats.find((f) => f.value === s.lossy_format)?.label} encodes them a second time:
-          not audible, but no longer exactly what arrived. FLAC keeps them exactly. Echolot always gets FLAC.
+          These songs arrive lossy already. {lossyFormats.find((f) => f.value === s.lossy_format)?.label} encodes them a second time, inaudibly but no longer exact. FLAC keeps them exact. Echolot always gets FLAC.
         </p>
       {/if}
 
@@ -86,68 +92,68 @@
         <span class="note mono preview">→ {preview}</span>
       </label>
 
-      <p class="muted rate">Sample rate: original (no resampling – required for bit-exact files). Opus is always 48 kHz.</p>
+      <p class="muted rate">The sample rate stays as streamed. Opus is always 48 kHz.</p>
       <div class="log">
-        <span class="muted">What happened while listening, for tracking down problems.</span>
+        <span class="muted">What happened while recording, for tracking down problems.</span>
         <button class="btn" onclick={() => api.openLog()}>Show log</button>
       </div>
     </Panel>
 
     <Panel label="Behaviour">
-      {#if session.platform?.monitor}
-        <label class="toggle">
-          <input type="checkbox" checked={s.monitor} onchange={(e) => set("monitor", e.currentTarget.checked)} />
-          <span>
-            <span class="title">Monitor</span>
-            <span class="note muted">Play what is recorded on your default output, with its own volume. Off, recordings are silent.{session.platform.os === "windows" ? ` Replaces Windows' "Listen to this device" (muted while listening).` : ""}</span>
-          </span>
-        </label>
-      {/if}
       {#if session.platform?.media_keys}
         <label class="toggle">
           <input type="checkbox" checked={s.protect_media_keys} onchange={(e) => set("protect_media_keys", e.currentTarget.checked)} />
           <span>
-            <span class="title">Protect recordings from media keys</span>
-            <span class="note muted">While recording, media keys, headset buttons and earbud in-ear detection are ignored. Only Spotify's own pause button interrupts.</span>
+            <span class="title">Ignore media keys while recording</span>
+            <span class="note muted">Media keys, headset buttons and earbud ear detection can't stop a recording. Spotify's own pause button still does.</span>
           </span>
         </label>
       {/if}
       <label class="toggle">
         <input type="checkbox" checked={s.skip_existing} onchange={(e) => set("skip_existing", e.currentTarget.checked)} />
         <span>
-          <span class="title">Skip tracks you already have</span>
-          <span class="note muted">Don't record a track again when its file already exists (any format).</span>
+          <span class="title">Skip songs you already have</span>
+          <span class="note muted">No new recording when the file exists, in any format.</span>
         </span>
       </label>
       <label class="toggle">
         <input type="checkbox" checked={s.mark_files} onchange={(e) => set("mark_files", e.currentTarget.checked)} />
         <span>
           <span class="title">Mark files as Mitschnitt recordings</span>
-          <span class="note muted">Tags the encoder "Mitschnitt" and a comment such as "Recorded from Spotify on 2026-11-05: bit-exact, 16-bit". Off, a file doesn't say where it came from.</span>
+          <span class="note muted">Encoder "Mitschnitt" and a comment like "Recorded from Spotify on 2026-11-05: bit-exact, 16-bit".</span>
+        </span>
+      </label>
+      <label class="toggle">
+        <input type="checkbox" checked={s.lyrics} onchange={(e) => set("lyrics", e.currentTarget.checked)} />
+        <span>
+          <span class="title">Add lyrics</span>
+          <span class="note muted">From LRCLIB (lrclib.net), time-synced where available. Sends the song's artist, title, album and length there.</span>
         </span>
       </label>
       <label class="toggle">
         <input type="checkbox" checked={s.keep_flagged} onchange={(e) => set("keep_flagged", e.currentTarget.checked)} />
         <span>
           <span class="title">Keep flagged files</span>
-          <span class="note muted">Keep recordings marked as altered or corrupt. They are listed either way.</span>
+          <span class="note muted">Altered or corrupt recordings stay in the folder. They're listed either way.</span>
         </span>
       </label>
-      <label class="toggle">
-        <input type="checkbox" checked={s.keep_echolot_copies} onchange={(e) => set("keep_echolot_copies", e.currentTarget.checked)} />
-        <span>
-          <span class="title">Keep a copy of Echolot recordings</span>
-          <span class="note muted">Also keep what Echolot took in the output folder. Rejected ones always stay in "Not taken".</span>
-        </span>
-      </label>
-      <p class="muted rate">Changes apply the next time you start listening{session.platform?.monitor ? "; the monitor volume applies immediately" : ""}.</p>
+      {#if s.echolot_url}
+        <label class="toggle">
+          <input type="checkbox" checked={s.keep_echolot_copies} onchange={(e) => set("keep_echolot_copies", e.currentTarget.checked)} />
+          <span>
+            <span class="title">Keep Echolot copies</span>
+            <span class="note muted">Also keep what Echolot took in the output folder. Rejected ones always stay in "Not taken".</span>
+          </span>
+        </label>
+      {/if}
+      <p class="muted rate">Changes apply the next time you start recording.</p>
     </Panel>
 
     <Panel label="Development">
       <div class="dev">
         <span>
           <span class="title">Record an exported list</span>
-          <span class="note muted">For development and testing with Echolot. Records the songs of a list exported from Echolot, without a connection. Progress shows on the Listen tab.</span>
+          <span class="note muted">Records the songs of an Echolot export without a connection, for testing. Progress shows under Record.</span>
         </span>
         <label class="btn" class:disabled={echolot.listing || echolot.busy}>
           Choose list…
@@ -246,7 +252,7 @@
 
   .row {
     display: grid;
-    grid-template-columns: 1fr auto;
+    grid-template-columns: 1fr auto auto;
     gap: 8px;
   }
 

@@ -39,9 +39,10 @@ export type Settings = {
   skip_existing: boolean;
   mark_files: boolean;
   protect_media_keys: boolean;
-  monitor: boolean;
   keep_echolot_copies: boolean;
   echolot_url: string;
+  /** Song texts from LRCLIB in the files' tags. */
+  lyrics: boolean;
 };
 
 export type Platform = { os: string; monitor: boolean; media_keys: boolean; gain: number; alac: boolean; aac: boolean };
@@ -102,6 +103,8 @@ export const api = {
   fix: (action: string, app: string) => invoke<string>("fix", { action, app }),
   open: (target: string) => invoke<void>("open", { target }),
   openLog: () => invoke<void>("open_log"),
+  /** Null when the picker was closed. */
+  pickFolder: (start: string) => invoke<string | null>("pick_folder", { start }),
   /** With the default app for its type. */
   play: (file: string) => invoke<void>("play", { file }),
   platform: () => invoke<Platform>("platform"),

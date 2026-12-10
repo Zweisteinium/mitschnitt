@@ -397,9 +397,8 @@ impl Session {
         let procs = sessions::processes();
         let root = sessions::find_app(profile.exe, &procs).ok_or_else(|| format!("{} is not running.", profile.name))?;
         let tree = sessions::tree(root.pid, &procs);
-        let monitoring = config.settings.monitor && crate::monitor::SUPPORTED;
         let listen = sessions::listen_volumes();
-        let unmute_listen = monitoring && sessions::muted(&listen).iter().any(|m| !m);
+        let unmute_listen = crate::monitor::SUPPORTED && sessions::muted(&listen).iter().any(|m| !m);
         // Without an audio stream yet (Linux players open one on play), the volume is learnt when it appears.
         let app_controls = sessions::app_volumes(&tree);
         let app_volume = sessions::get(&app_controls).into_iter().reduce(f32::max);
@@ -441,7 +440,7 @@ impl Session {
                 return Err(e);
             }
         };
-        let monitor = crate::monitor::SUPPORTED.then(|| Monitor::start(endpoint.sample_rate, CHANNELS, GAIN, root.pid, monitoring)).flatten();
+        let monitor = crate::monitor::SUPPORTED.then(|| Monitor::start(endpoint.sample_rate, CHANNELS, GAIN, root.pid)).flatten();
         Ok(Session {
             info: SourceInfo { app: profile.name.to_owned(), device: endpoint.name, rate: endpoint.sample_rate },
             profile: profile.clone(),
@@ -497,6 +496,11 @@ impl Session {
     fn act(&mut self, actions: &[Action], job: Option<&Job>) {
         for action in actions {
             if matches!(action, Action::Open | Action::Restart) {
+                // Below 100 % every sample changes, and Spotify's volume can't be read: set before each song.
+                #[cfg(windows)]
+                if let Err(e) = desktop::spotify_full_volume() {
+                    crate::log!("Spotify volume to 100 % failed: {e}");
+                }
                 self.passive.forget_starts();
                 if let Some(j) = job {
                     self.passive.retake(|t| crate::runner::matches(j, t).is_ok());
@@ -1017,6 +1021,12 @@ fn arrived(tags: &mut Tags, checked: &Checked) {
     tags.comment = format!("{}: {what}", tags.comment);
 }
 
+fn add_lyrics(tags: &mut Tags, track: &Track, settings: &Settings) {
+    if settings.lyrics {
+        tags.lyrics = crate::lyrics::find(track).unwrap_or_default();
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish(track: Track, mut tags: Tags, samples: Vec<i32>, proof: Proof, rate: u32, lossless: bool, settings: &Settings, notify: &Notify) {
     if settings.skip_existing && let Some(file) = output::existing(&tags, settings) {
@@ -1024,6 +1034,11 @@ fn finish(track: Track, mut tags: Tags, samples: Vec<i32>, proof: Proof, rate: u
     }
     let checked = check(samples, proof, rate, lossless);
     arrived(&mut tags, &checked);
+    // Labelled and saved for what it is: nothing to hide.
+    let flagged = checked.report.verdict > Severity::Info && checked.lossy.is_none();
+    if !flagged || settings.keep_flagged {
+        add_lyrics(&mut tags, &track, settings);
+    }
     // Lossy content in a lossless file would only pretend to be more: MP3 320 holds what arrived.
     let mut format = if checked.lossy.is_some() { settings.lossy_format } else { settings.lossless_format };
     // The song is kept whatever happens to an encoder (ffmpeg uninstalled, say): FLAC needs none.
@@ -1038,8 +1053,6 @@ fn finish(track: Track, mut tags: Tags, samples: Vec<i32>, proof: Proof, rate: u
     match written {
         Ok(path) => {
             let size = file_size(&path);
-            // Labelled and saved for what it is: nothing to hide.
-            let flagged = checked.report.verdict > Severity::Info && checked.lossy.is_none();
             if flagged && !settings.keep_flagged {
                 let _ = std::fs::remove_file(&path);
             }
@@ -1060,7 +1073,7 @@ fn finish_job(track: Track, mut tags: Tags, samples: Vec<i32>, proof: Proof, rat
     let glitch = lossless && !checked.exact && checked.faded.is_none() && !stream || checked.unproven_end;
     let in_master = lossless && !glitch && checked.report.verdict == Severity::Corrupt && dropouts_in_master(&track, &mut checked);
     if checked.report.verdict == Severity::Corrupt || glitch {
-        let detail = checked.report.issues.iter().filter(|i| i.severity == Severity::Corrupt || glitch).map(|i| i.text.as_str()).collect::<Vec<_>>().join("; ");
+        let detail = checked.report.issues.iter().filter(|i| i.severity == Severity::Corrupt || glitch).map(|i| i.text.as_str()).collect::<Vec<_>>().join(" · ");
         // A glitch alone stays "altered" in the report, and the history showed a paused take as "Lossy master".
         checked.report.verdict = Severity::Corrupt;
         arrived(&mut tags, &checked);
@@ -1070,13 +1083,14 @@ fn finish_job(track: Track, mut tags: Tags, samples: Vec<i32>, proof: Proof, rat
         return Written::Corrupt { detail: format!("damaged: {detail}") };
     }
     arrived(&mut tags, &checked);
+    add_lyrics(&mut tags, &track, settings);
     // Echolot judges what arrived: always the exact samples.
     match output::write(&checked.audio, &tags, settings, Format::Flac) {
         Ok(path) => {
             let mut note = checked.faded.clone().or_else(|| stream.then(|| checked.report.issues[0].text.clone()));
             if in_master {
                 let master = checked.report.issues.iter().filter(|i| i.text.starts_with("dropout in the master")).map(|i| i.text.as_str());
-                note = Some(note.as_deref().into_iter().chain(master).collect::<Vec<_>>().join("; "));
+                note = Some(note.as_deref().into_iter().chain(master).collect::<Vec<_>>().join(" · "));
             }
             notify(saved(track, Some(path.clone()), file_size(&path), Format::Flac, checked, true));
             Written::Saved { file: path, note }

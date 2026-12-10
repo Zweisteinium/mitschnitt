@@ -11,7 +11,6 @@
     <span class="tags mono">
       <span class:ok={session.source.rate === 44100} class:warn={session.source.rate !== 44100}>{num(session.source.rate / 1000)} kHz</span>
       {#if session.platform}<span>gain {session.platform.gain * 100} %</span>{/if}
-      {#if session.platform?.monitor}<span>{session.settings?.monitor ? "monitoring" : "silent"}</span>{/if}
     </span>
   {:else}
     <span class="label mono muted">Source</span>

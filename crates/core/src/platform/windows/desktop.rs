@@ -9,6 +9,47 @@ pub fn open_link(link: &str) -> Result<(), String> {
     if result.0 as usize > 32 { Ok(()) } else { Err(format!("can't open {link} (error {})", result.0 as usize)) }
 }
 
+/// Spotify's own volume to 100 % through its CLI (1.3.13). Spotify shows it nowhere: the slider reached neither its
+/// files nor the CLI's device list, so it is set, not read. The call took 0.2 s, and failed at once with Spotify closed;
+/// Spotify has hung ("not responding") before, so it gets 2 s.
+pub fn spotify_full_volume() -> Result<(), String> {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let cli = std::path::PathBuf::from(std::env::var_os("APPDATA").ok_or("no APPDATA")?).join(r"Spotify\spotify_cli.exe");
+    let mut child = Command::new(cli)
+        .args(["volume", "1.0"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(status) if status.success() => return Ok(()),
+            Some(status) => {
+                let mut said = String::new();
+                if let Some(mut out) = child.stdout.take() {
+                    let _ = out.read_to_string(&mut said);
+                }
+                if let Some(mut err) = child.stderr.take() {
+                    let _ = err.read_to_string(&mut said);
+                }
+                return Err(format!("{status}: {}", said.trim()));
+            }
+            None if Instant::now() > deadline => {
+                let _ = child.kill();
+                return Err("no answer within 2 s".into());
+            }
+            None => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
 /// For an app running in the background (`exe`). Spotify brings its window to the front for every link (sometimes
 /// twice while it starts), and Windows lets no other program prevent that. So for a few seconds the focus goes
 /// straight back to the window the user was in, and a window that was minimized (or not running) is minimized

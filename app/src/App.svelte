@@ -68,6 +68,11 @@
       </span>
       <button class="btn" onclick={() => session.dismissSpotifyWarning()}>Got it</button>
     </div>
+  {:else if session.spotifyNote}
+    <div class="note mono" role="status">
+      <span>{session.spotifyNote}</span>
+      <button onclick={() => session.dismissSpotifyNote()} aria-label="Dismiss">×</button>
+    </div>
   {/if}
 
   <main>
@@ -265,7 +270,19 @@
     flex: none;
   }
 
-  .error button {
+  .note {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+    padding: 6px 12px;
+    font-size: 11px;
+    border: 1px solid var(--line);
+    color: var(--muted);
+  }
+
+  .error button,
+  .note button {
     border: none;
     background: none;
     color: inherit;

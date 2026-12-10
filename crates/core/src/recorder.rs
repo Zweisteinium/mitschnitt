@@ -310,7 +310,8 @@ fn echolot_loop(client: &Client, profile: &Profile, out_dir: &Path, shared_host:
     let mut setup = (Instant::now() - SETUP_CHECK, None::<String>);
     let mut backoff = Duration::from_secs(5);
     let mut paused_for_sound = false;
-    // Spotify shows neither crossfade nor its own volume to Mitschnitt: held from the recording until the session runs again.
+    // Spotify's own volume, and crossfade where its settings store isn't read, only show in the recording: held from
+    // there until the session runs again.
     let mut hold: Option<&str> = None;
     let mut not_started = 0;
     let mut logged = (DeviceState::Idle, "-".to_owned());

@@ -65,9 +65,18 @@ class Session {
     return null;
   }
 
+  /** A change of Spotify's settings that Mitschnitt follows, for a note. */
+  get spotifyNote(): string | null {
+    return this.checks.find((c) => c.id === "spotify_moved")?.detail ?? null;
+  }
+
   async dismissSpotifyWarning() {
     if (this.checks.some((c) => c.id === "spotify_keys")) await this.fix("spotify_keys");
     else this.altered = 0;
+  }
+
+  async dismissSpotifyNote() {
+    await this.fix("spotify_keys");
   }
 
   get problems(): number {
