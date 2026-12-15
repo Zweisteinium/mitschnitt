@@ -32,7 +32,7 @@
     place-items: center;
     overflow: hidden;
     border: 1px solid var(--line);
-    background: linear-gradient(135deg, rgba(34, 211, 238, 0.08), rgba(167, 139, 250, 0.08)), var(--panel-2);
+    background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 8%, transparent), color-mix(in srgb, var(--accent-2) 8%, transparent)), var(--panel-2);
   }
 
   img {

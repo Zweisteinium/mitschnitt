@@ -248,7 +248,7 @@
     padding: 0;
     border: none;
     background: none;
-    color: var(--cyan);
+    color: var(--accent);
     opacity: 0.75;
   }
 

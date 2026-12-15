@@ -66,7 +66,7 @@
     height: 7px;
     border-radius: 50%;
     background: var(--ok);
-    box-shadow: 0 0 8px rgba(52, 211, 153, 0.6);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--ok) 60%, transparent);
   }
 
   .dot.offline {

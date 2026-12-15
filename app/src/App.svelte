@@ -10,6 +10,7 @@
   import SourceBar from "./components/SourceBar.svelte";
   import { api } from "./lib/api";
   import { echolot } from "./lib/echolot.svelte";
+  import { look } from "./lib/look.svelte";
   import { session, type Tab } from "./lib/session.svelte";
   import Library from "./views/Library.svelte";
   import Settings from "./views/Settings.svelte";
@@ -46,6 +47,15 @@
       {/each}
     </nav>
     <div class="end">
+      <button class="theme" onclick={() => look.set("theme", look.theme === "dark" ? "light" : "dark")} title={look.theme === "dark" ? "Light theme" : "Dark theme"} aria-label="Switch theme">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          {#if look.theme === "dark"}
+            <circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+          {:else}
+            <path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z" />
+          {/if}
+        </svg>
+      </button>
       <div class="status mono" class:live={session.listening} class:rec={session.status?.phase === "recording"}>
         <span class="dot"></span>{session.status?.phase === "recording" ? "REC" : session.listening ? "READY" : "IDLE"}
       </div>
@@ -127,7 +137,7 @@
   .mark {
     width: 20px;
     height: 20px;
-    filter: drop-shadow(0 0 6px rgba(34, 211, 238, 0.45));
+    filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 45%, transparent));
   }
 
   .version {
@@ -160,15 +170,15 @@
 
   nav button.on {
     color: var(--text);
-    background: rgba(34, 211, 238, 0.08);
-    box-shadow: inset 0 -2px 0 var(--cyan);
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    box-shadow: inset 0 -2px 0 var(--accent);
   }
 
   .count {
     margin-left: 8px;
     padding: 0 5px;
     background: var(--bad);
-    color: #05070a;
+    color: var(--on-accent);
     font-weight: 700;
   }
 
@@ -177,6 +187,19 @@
     display: flex;
     align-items: center;
     gap: 16px;
+  }
+
+  .theme {
+    display: grid;
+    place-items: center;
+    padding: 4px;
+    border: none;
+    background: none;
+    color: var(--muted);
+  }
+
+  .theme:hover {
+    color: var(--accent);
   }
 
   .status {
@@ -195,12 +218,12 @@
   }
 
   .status.live {
-    color: var(--cyan);
+    color: var(--accent);
   }
 
   .status.live .dot {
-    background: var(--cyan);
-    box-shadow: 0 0 10px var(--cyan);
+    background: var(--accent);
+    box-shadow: 0 0 10px var(--accent);
   }
 
   .status.rec {
@@ -237,8 +260,8 @@
     margin-bottom: 16px;
     padding: 9px 14px;
     font-size: 12px;
-    border: 1px solid rgba(251, 113, 133, 0.5);
-    background: rgba(251, 113, 133, 0.07);
+    border: 1px solid color-mix(in srgb, var(--bad) 50%, transparent);
+    background: color-mix(in srgb, var(--bad) 7%, transparent);
     color: var(--bad);
   }
 
@@ -251,8 +274,8 @@
     padding: 10px 14px;
     font-size: 12px;
     line-height: 1.5;
-    border: 1px solid rgba(251, 191, 36, 0.5);
-    background: rgba(251, 191, 36, 0.07);
+    border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent);
+    background: color-mix(in srgb, var(--warn) 7%, transparent);
     color: var(--warn);
   }
 
@@ -260,7 +283,7 @@
     border: none;
     background: none;
     padding: 0;
-    color: var(--cyan);
+    color: var(--accent);
     font: inherit;
     text-decoration: underline;
     cursor: pointer;

@@ -103,6 +103,7 @@ export const api = {
   fix: (action: string, app: string) => invoke<string>("fix", { action, app }),
   open: (target: string) => invoke<void>("open", { target }),
   openLog: () => invoke<void>("open_log"),
+  setTheme: (theme: "dark" | "light") => invoke<void>("set_theme", { theme }),
   /** Null when the picker was closed. */
   pickFolder: (start: string) => invoke<string | null>("pick_folder", { start }),
   /** With the default app for its type. */

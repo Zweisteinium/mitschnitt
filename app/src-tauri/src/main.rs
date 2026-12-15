@@ -173,6 +173,13 @@ fn open(target: String) -> Result<(), String> {
     mitschnitt_core::desktop::open(&target)
 }
 
+/// The title bar follows the app's theme.
+#[tauri::command]
+fn set_theme(window: tauri::Window, theme: String) -> Result<(), String> {
+    let theme = if theme == "light" { tauri::Theme::Light } else { tauri::Theme::Dark };
+    window.set_theme(Some(theme)).map_err(|e| e.to_string())
+}
+
 /// The system's folder picker, opened at `start`.
 #[tauri::command]
 async fn pick_folder(app: tauri::AppHandle, start: String) -> Option<String> {
@@ -266,6 +273,7 @@ fn main() {
             open,
             open_log,
             pick_folder,
+            set_theme,
             play,
             platform,
             history,

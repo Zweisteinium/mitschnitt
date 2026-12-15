@@ -112,7 +112,7 @@
     color: var(--bad);
   }
   .s-check .badge {
-    color: var(--violet);
+    color: var(--accent-2);
   }
 
   .title {
@@ -151,7 +151,7 @@
     border: none;
     background: none;
     padding: 0;
-    color: var(--cyan);
+    color: var(--accent);
   }
 
   @media (max-width: 840px) {

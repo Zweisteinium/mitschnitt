@@ -71,12 +71,12 @@
   }
 
   .tags .ok {
-    border-color: rgba(52, 211, 153, 0.5);
+    border-color: color-mix(in srgb, var(--ok) 50%, transparent);
     color: var(--ok);
   }
 
   .tags .warn {
-    border-color: rgba(251, 191, 36, 0.5);
+    border-color: color-mix(in srgb, var(--warn) 50%, transparent);
     color: var(--warn);
   }
 
@@ -111,8 +111,8 @@
 
   .option[aria-checked="true"]:not(:disabled) {
     border-color: var(--line-strong);
-    background: rgba(34, 211, 238, 0.06);
-    box-shadow: inset 2px 0 0 var(--cyan);
+    background: color-mix(in srgb, var(--accent) 6%, transparent);
+    box-shadow: inset 2px 0 0 var(--accent);
   }
 
   .name {
@@ -138,7 +138,7 @@
     margin-left: auto;
     padding: 5px 10px;
     font-size: 12px;
-    border: 1px solid rgba(251, 191, 36, 0.4);
-    background: rgba(251, 191, 36, 0.06);
+    border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
+    background: color-mix(in srgb, var(--warn) 6%, transparent);
   }
 </style>

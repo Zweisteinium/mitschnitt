@@ -44,7 +44,6 @@
   let peaks = [still, still];
   let frame = 0;
   let palette: string[] = [];
-  let unlit = "";
 
   $effect(() => {
     const now = performance.now();
@@ -78,7 +77,9 @@
     const cells = Math.max(16, Math.round((w + gap) / px(PITCH)));
     const step = (w + gap) / cells;
     if (palette.length !== cells) palette = Array.from({ length: cells }, (_, i) => color((i + 0.5) / cells));
-    unlit ||= getComputedStyle(canvas).getPropertyValue("--faint").trim() || "#1b2430";
+    // Read each time: the theme can change while it shows.
+    const style = getComputedStyle(canvas);
+    const [unlit, mark] = [style.getPropertyValue("--faint").trim(), style.getPropertyValue("--text").trim()];
     for (const c of [0, 1]) {
       const y = overhang + c * (bar + barGap);
       const lit = Math.round(value(levels[c], now) * w);
@@ -95,7 +96,7 @@
       const p = value(peaks[c], now);
       if (p > 0) {
         const x = Math.min(w - line, Math.max(0, Math.round(p * w) - line));
-        ctx.fillStyle = "#e6f6fb";
+        ctx.fillStyle = mark;
         ctx.fillRect(x, y - overhang, line, bar + overhang * 2);
       }
     }

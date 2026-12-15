@@ -3,6 +3,7 @@
   import Panel from "../components/Panel.svelte";
   import { api, type Format, type Settings } from "../lib/api";
   import { echolot } from "../lib/echolot.svelte";
+  import { look, type Accent, type Backdrop } from "../lib/look.svelte";
   import { session } from "../lib/session.svelte";
 
   const s = $derived(session.settings);
@@ -16,6 +17,19 @@
     { value: "opus", label: "Opus", note: "256 kbit/s. Plays in VLC, foobar2000, browsers and on Android, not in Apple Music." },
     { value: "aac", label: "AAC", note: "192 kbit/s .m4a. Plays on Apple devices and most car stereos.", needs: "aac" },
     { value: "mp3", label: "MP3", note: "320 kbit/s. Plays on anything, but larger for the same sound." },
+  ];
+  const accents: { value: Accent; label: string }[] = [
+    { value: "cyan", label: "Cyan" },
+    { value: "blue", label: "Blue" },
+    { value: "violet", label: "Violet" },
+    { value: "magenta", label: "Magenta" },
+  ];
+  const backdrops: { value: Backdrop; label: string }[] = [
+    { value: "hex", label: "Hexagons" },
+    { value: "grid", label: "Grid" },
+    { value: "waves", label: "Waves" },
+    { value: "flow", label: "Drifting waves" },
+    { value: "gradient", label: "Gradient" },
   ];
   const extOf: Record<Format, string> = { flac: "flac", alac: "m4a", opus: "opus", aac: "m4a", mp3: "mp3" };
 
@@ -149,6 +163,32 @@
       <p class="muted rate">Changes apply the next time you start recording.</p>
     </Panel>
 
+    <Panel label="Appearance">
+      <div class="field">
+        <span class="name mono">Theme</span>
+        <div class="seg">
+          <button class:on={look.theme === "dark"} onclick={() => look.set("theme", "dark")}>Dark</button>
+          <button class:on={look.theme === "light"} onclick={() => look.set("theme", "light")}>Light</button>
+        </div>
+      </div>
+      <div class="field">
+        <span class="name mono">Accent</span>
+        <div class="seg">
+          {#each accents as a}
+            <button class:on={look.accent === a.value} onclick={() => look.set("accent", a.value)}><span class="swatch {a.value}"></span>{a.label}</button>
+          {/each}
+        </div>
+      </div>
+      <label class="field">
+        <span class="name mono">Background</span>
+        <select value={look.backdrop} onchange={(e) => look.set("backdrop", e.currentTarget.value as Backdrop)}>
+          {#each backdrops as b}
+            <option value={b.value}>{b.label}</option>
+          {/each}
+        </select>
+      </label>
+    </Panel>
+
     <Panel label="Development">
       <div class="dev">
         <span>
@@ -185,7 +225,7 @@
     border: none;
     background: none;
     padding: 0;
-    color: var(--cyan);
+    color: var(--accent);
     font: inherit;
     cursor: pointer;
   }
@@ -293,8 +333,67 @@
 
   .seg button.on {
     background: var(--edge);
-    color: #05070a;
+    color: var(--on-accent);
     font-weight: 700;
+  }
+
+  .swatch {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 7px;
+    border-radius: 50%;
+    vertical-align: 1px;
+  }
+
+  .on .swatch {
+    box-shadow: 0 0 0 1.5px var(--on-accent);
+  }
+
+  .swatch.cyan {
+    background: #22d3ee;
+  }
+
+  .swatch.blue {
+    background: #60a5fa;
+  }
+
+  .swatch.violet {
+    background: #a78bfa;
+  }
+
+  .swatch.magenta {
+    background: #e879f9;
+  }
+
+  :global([data-theme="light"]) .swatch.cyan {
+    background: #0891b2;
+  }
+
+  :global([data-theme="light"]) .swatch.blue {
+    background: #2563eb;
+  }
+
+  :global([data-theme="light"]) .swatch.violet {
+    background: #7c3aed;
+  }
+
+  :global([data-theme="light"]) .swatch.magenta {
+    background: #c026d3;
+  }
+
+  select {
+    width: max-content;
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    background: var(--panel-2);
+    font-family: var(--mono);
+    font-size: 12px;
+    outline: none;
+  }
+
+  select:focus {
+    border-color: var(--line-strong);
   }
 
   .seg button:disabled {
@@ -311,14 +410,14 @@
     padding: 8px 10px;
     font-size: 12px;
     line-height: 1.5;
-    color: var(--cyan);
+    color: var(--accent);
     border: 1px solid var(--line);
-    background: rgba(34, 211, 238, 0.06);
+    background: color-mix(in srgb, var(--accent) 6%, transparent);
   }
 
   code {
     font-family: var(--mono);
-    color: var(--cyan);
+    color: var(--accent);
   }
 
   .preview {
@@ -360,7 +459,7 @@
 
   .toggle input:checked {
     background: var(--edge);
-    box-shadow: 0 0 8px rgba(34, 211, 238, 0.5);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 50%, transparent);
   }
 
   .toggle > span {

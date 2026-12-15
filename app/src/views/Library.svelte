@@ -125,8 +125,8 @@
 
   .filters button.on {
     color: var(--text);
-    background: rgba(34, 211, 238, 0.08);
-    box-shadow: inset 0 -2px 0 var(--cyan);
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    box-shadow: inset 0 -2px 0 var(--accent);
   }
 
   .filters button:disabled {

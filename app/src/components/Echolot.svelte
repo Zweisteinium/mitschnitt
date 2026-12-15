@@ -120,7 +120,7 @@
     height: 7px;
     border-radius: 50%;
     background: var(--ok);
-    box-shadow: 0 0 8px rgba(52, 211, 153, 0.6);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--ok) 60%, transparent);
   }
 
   .dot.offline {
@@ -188,8 +188,8 @@
   .hint {
     padding: 6px 9px;
     margin-top: 6px;
-    border: 1px solid rgba(251, 191, 36, 0.4);
-    background: rgba(251, 191, 36, 0.06);
+    border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
+    background: color-mix(in srgb, var(--warn) 6%, transparent);
   }
 
   .error {

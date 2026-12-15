@@ -102,10 +102,10 @@
           class:ok={exact}
           class:warn={!exact}
           title={exact
-            ? "Every sample arrives exactly as Spotify's lossless stream carries it."
+            ? "Spotify's lossless stream, unchanged."
             : volume
-              ? "The lossless stream arrives exactly, only scaled: Spotify's own volume slider isn't at maximum. Set it to full – the monitor keeps the level you hear."
-              : "Samples arrive changed: a lossy stream, or something in between – Spotify's volume below 100 %, normalization, the equalizer, crossfade."}>
+              ? "Lossless, but scaled by Spotify's volume. Set it to full, the monitor keeps the level you hear."
+              : "Changed on the way: a lossy stream, Spotify's volume, normalization, the equalizer or crossfade."}>
           <span class="dot"></span>
           {exact ? "Lossless · arriving bit-exact" : volume ? `Spotify's volume at ${Math.round(volume * 1000) / 10} % · set it to maximum` : "Not lossless · lossy or altered"}
         </div>
@@ -157,8 +157,8 @@
   .idle .dot,
   .waiting .dot,
   .writing .dot {
-    background: var(--cyan);
-    box-shadow: 0 0 10px var(--cyan);
+    background: var(--accent);
+    box-shadow: 0 0 10px var(--accent);
   }
 
   .recording .dot {
@@ -196,7 +196,7 @@
   .fill {
     height: 100%;
     background: var(--edge);
-    box-shadow: 0 0 8px var(--cyan);
+    box-shadow: 0 0 8px var(--accent);
   }
 
   .bar.rec .fill {
@@ -224,13 +224,13 @@
     font-size: 11px;
     letter-spacing: 0.04em;
     border: 1px solid var(--line);
-    background: rgba(34, 211, 238, 0.06);
-    color: var(--cyan);
+    background: color-mix(in srgb, var(--accent) 6%, transparent);
+    color: var(--accent);
   }
 
   .notice.warn {
-    border-color: rgba(251, 191, 36, 0.45);
-    background: rgba(251, 191, 36, 0.06);
+    border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+    background: color-mix(in srgb, var(--warn) 6%, transparent);
     color: var(--warn);
   }
 
@@ -247,9 +247,9 @@
     line-height: 14px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: var(--cyan);
-    border: 1px solid rgba(34, 211, 238, 0.45);
-    background: rgba(34, 211, 238, 0.08);
+    color: var(--accent);
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
   }
 
   .link {
@@ -301,6 +301,6 @@
     width: 10px;
     height: 14px;
     background: var(--text);
-    border: 1px solid var(--cyan);
+    border: 1px solid var(--accent);
   }
 </style>

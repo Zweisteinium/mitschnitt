@@ -17,7 +17,7 @@
     position: relative;
     padding: 16px 18px 18px;
     border: 1px solid var(--line);
-    background: linear-gradient(180deg, rgba(34, 211, 238, 0.045), rgba(167, 139, 250, 0.015) 55%, transparent), var(--panel);
+    background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 4.5%, transparent), color-mix(in srgb, var(--accent-2) 1.5%, transparent) 55%, transparent), var(--panel);
   }
 
   .panel::before {
@@ -36,8 +36,8 @@
     bottom: -1px;
     width: 10px;
     height: 10px;
-    border-right: 1px solid var(--violet);
-    border-bottom: 1px solid var(--violet);
+    border-right: 1px solid var(--accent-2);
+    border-bottom: 1px solid var(--accent-2);
   }
 
   header {
@@ -64,8 +64,8 @@
     content: "";
     width: 6px;
     height: 6px;
-    background: var(--cyan);
-    box-shadow: 0 0 8px var(--cyan);
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--accent);
   }
 
   .actions {
