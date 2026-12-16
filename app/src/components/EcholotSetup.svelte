@@ -85,7 +85,6 @@
     padding: 7px 9px;
     border: 1px solid var(--faint);
     background: var(--panel-2);
-    color: var(--text);
   }
 
   .code {

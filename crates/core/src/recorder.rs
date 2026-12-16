@@ -165,10 +165,9 @@ pub fn ensure_player(profile: &Profile) -> Result<(), String> {
     Err(format!("{} didn't start", profile.name))
 }
 
-fn show_lagging(snapshot: &Mutex<Snapshot>, host: &dyn Host, status: &QueueStatus) {
-    let shown = snapshot.lock().map(|s| s.lagging).unwrap_or_default();
-    if status.lagging != shown {
-        publish(snapshot, host, |s| s.lagging = status.lagging);
+fn show_lagging(snapshot: &Mutex<Snapshot>, host: &dyn Host, lagging: bool) {
+    if snapshot.lock().is_ok_and(|s| s.lagging != lagging) {
+        publish(snapshot, host, |s| s.lagging = lagging);
     }
 }
 
@@ -307,7 +306,7 @@ fn echolot_loop(client: &Client, profile: &Profile, out_dir: &Path, shared_host:
     let mut items: HashMap<u64, Item> = HashMap::new();
     let mut in_flight: Option<u64> = None;
     let mut heartbeat = Instant::now();
-    let mut setup = (Instant::now() - SETUP_CHECK, None::<String>);
+    let mut setup: (Option<Instant>, Option<String>) = (None, None);
     let mut backoff = Duration::from_secs(5);
     let mut paused_for_sound = false;
     // Spotify's own volume, and crossfade where its settings store isn't read, only show in the recording: held from
@@ -382,7 +381,7 @@ fn echolot_loop(client: &Client, profile: &Profile, out_dir: &Path, shared_host:
             }
         }
         let status = attached.as_ref().and_then(|a| a.status.lock().ok().map(|s| s.clone()));
-        show_lagging(snapshot, host, &status.clone().unwrap_or_default());
+        show_lagging(snapshot, host, status.as_ref().is_some_and(|s| s.lagging));
         let current = status.as_ref().and_then(|s| s.job.clone());
 
         // 2. Busy with a song: only a heartbeat now and then.
@@ -414,8 +413,8 @@ fn echolot_loop(client: &Client, profile: &Profile, out_dir: &Path, shared_host:
         }
 
         // 3. Ready: ask for work.
-        if setup.0.elapsed() >= SETUP_CHECK {
-            setup = (Instant::now(), setup_problem(profile));
+        if setup.0.is_none_or(|at| at.elapsed() >= SETUP_CHECK) {
+            setup = (Some(Instant::now()), setup_problem(profile));
         }
         // Ready also while Spotify plays: a run takes the player over at once, and the engine lets a song being
         // recorded by hand finish first.
@@ -643,21 +642,17 @@ pub fn run_list(export: Export, profile: Profile, out_dir: PathBuf, host: Arc<dy
                     s.state = Some(DeviceState::Recording);
                 });
                 let _ = attached.jobs.send(job);
-                let outcome = loop {
+                let (job, outcome) = loop {
                     match attached.done.recv_timeout(Duration::from_millis(500)) {
-                        Ok((job, outcome)) => break (job, outcome),
+                        Ok(done) => break done,
                         Err(mpsc::RecvTimeoutError::Timeout) if stop.load(Ordering::Relaxed) => {
                             host.detach();
                             break 'jobs;
                         }
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            let status = attached.status.lock().map(|s| s.clone()).unwrap_or_default();
-                            show_lagging(snapshot, host, &status);
-                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => show_lagging(snapshot, host, attached.status.lock().is_ok_and(|s| s.lagging)),
                         Err(mpsc::RecvTimeoutError::Disconnected) => break 'jobs,
                     }
                 };
-                let (job, outcome) = outcome;
                 let (result, detail) = match &outcome {
                     Outcome::Recorded { file, note } => ("recorded", note.clone().unwrap_or_else(|| file.display().to_string())),
                     other => result_of(other),

@@ -16,8 +16,6 @@ use super::pw::Conn;
 use super::sessions::App;
 use crate::monitor::MonitorState;
 
-pub const SUPPORTED: bool = true;
-
 const SINK: &str = "mitschnitt_monitor";
 const OUTPUT: &str = "mitschnitt_monitor.out";
 const POLL: Duration = Duration::from_millis(250);
@@ -47,10 +45,8 @@ impl Monitor {
                 }
             })
             .ok()?;
-        match ready_rx.recv().unwrap_or_else(|e| Err(e.to_string())) {
-            Ok(()) => Some(Monitor { volume, state, stop, thread: Some(thread) }),
-            Err(_) => None,
-        }
+        let Ok(Ok(())) = ready_rx.recv() else { return None };
+        Some(Monitor { volume, state, stop, thread: Some(thread) })
     }
 
     pub fn feed(&self, _data: &[f32], _frames: usize) {}

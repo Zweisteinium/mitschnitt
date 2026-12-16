@@ -273,7 +273,6 @@
     margin-bottom: 16px;
     padding: 10px 14px;
     font-size: 12px;
-    line-height: 1.5;
     border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent);
     background: color-mix(in srgb, var(--warn) 7%, transparent);
     color: var(--warn);
@@ -284,9 +283,7 @@
     background: none;
     padding: 0;
     color: var(--accent);
-    font: inherit;
     text-decoration: underline;
-    cursor: pointer;
   }
 
   .warning .btn {
@@ -308,7 +305,6 @@
   .note button {
     border: none;
     background: none;
-    color: inherit;
     font-size: 16px;
     line-height: 1;
   }

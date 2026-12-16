@@ -130,7 +130,7 @@ impl Watcher {
         self.session.0.set(PLAYER, "LoopStatus", Value::from(status)).map_err(|e| e.to_string())
     }
 
-    /// Album artist, track number and cover of what is playing now (best effort).
+    /// Album artist, track number, ISRC and cover of what is playing now (best effort).
     pub fn extra(&self) -> Extra {
         let Ok(props) = self.session.props() else { return Extra::default() };
         let metadata = props.metadata();

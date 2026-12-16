@@ -23,7 +23,6 @@
 
   const stateText: Record<string, string> = {
     idle: "Ready",
-    busy: "Spotify is busy",
     recording: "Recording",
     setup: "Fix Setup",
   };
@@ -35,7 +34,7 @@
 </script>
 
 <Panel label="Echolot">
-  <div class="who small" title={s.state === "busy" ? "Waiting while Spotify plays something else, here or on another device" : undefined}>
+  <div class="who small">
     <span class="dot" class:offline={s.connection === "offline"}></span>
     {s.connection === "offline" ? "Offline" : "Connected"}{#if s.state}<span class="muted"> · {stateText[s.state] ?? s.state}</span>{/if}
   </div>
@@ -163,14 +162,6 @@
     color: var(--muted);
   }
 
-  .ok {
-    color: var(--ok);
-  }
-
-  .bad {
-    color: var(--bad);
-  }
-
   .current {
     white-space: nowrap;
     overflow: hidden;
@@ -217,6 +208,10 @@
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--muted);
+  }
+
+  .tag.ok {
+    color: var(--ok);
   }
 
   .tag.bad {

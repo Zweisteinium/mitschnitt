@@ -201,17 +201,15 @@ fn open_log() -> Result<(), String> {
 #[derive(serde::Serialize)]
 struct Platform {
     os: &'static str,
-    monitor: bool,
     media_keys: bool,
     gain: f32,
-    alac: bool,
     /// Windows' encoder, on Linux ffmpeg's.
     aac: bool,
 }
 
 #[tauri::command]
 fn platform() -> Platform {
-    Platform { os: std::env::consts::OS, monitor: mitschnitt_core::monitor::SUPPORTED, media_keys: mitschnitt_core::guard::SUPPORTED, gain: engine::GAIN, alac: mitschnitt_core::m4a::supports(true), aac: mitschnitt_core::m4a::supports(false) }
+    Platform { os: std::env::consts::OS, media_keys: mitschnitt_core::guard::SUPPORTED, gain: engine::GAIN, aac: mitschnitt_core::m4a::supports_aac() }
 }
 
 fn main() {

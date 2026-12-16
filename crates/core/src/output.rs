@@ -260,11 +260,10 @@ pub fn is_16bit(audio: &Audio) -> bool {
     audio.bits <= 16 || audio.samples.iter().all(|s| s % (1 << (audio.bits - 16)) == 0)
 }
 
-/// Rounds to nearest; exact when [`is_16bit`].
+/// Only for [`is_16bit`] audio: the dropped bits are all zero.
 fn to_16bit(audio: &Audio) -> Audio {
     let shift = audio.bits.saturating_sub(16);
-    let half = if shift > 0 { 1i64 << (shift - 1) } else { 0 };
-    let samples = audio.samples.iter().map(|s| ((*s as i64 + half) >> shift).clamp(-32_768, 32_767) as i32).collect();
+    let samples = audio.samples.iter().map(|s| s >> shift).collect();
     Audio { rate: audio.rate, channels: audio.channels, bits: 16, samples }
 }
 
@@ -399,7 +398,7 @@ mod tests {
         let settings = Settings { out_dir: dir.clone(), ..Settings::default() };
         let tags = Tags { track_number: 3, cover: Some(flac::Cover { mime: "image/jpeg", data: JPEG.to_vec() }), extra: vec![("ISRC".into(), "DEUM72401234".into())], ..track() };
         // AAC only where it can be written: on Linux, with ffmpeg.
-        for (format, bits) in [(Format::Aac, 24), (Format::Alac, 24), (Format::Alac, 16)].into_iter().filter(|(f, _)| crate::m4a::supports(*f == Format::Alac)) {
+        for (format, bits) in [(Format::Aac, 24), (Format::Alac, 24), (Format::Alac, 16)].into_iter().filter(|(f, _)| *f == Format::Alac || crate::m4a::supports_aac()) {
             let path = write(&second_of_sound(bits), &tags, &settings, format).unwrap();
             let tag = mp4ameta::Tag::read_from_path(&path).unwrap();
             assert_eq!((tag.title(), tag.artist(), tag.track_number()), (Some("What? Now"), Some("AC/DC"), Some(3)), "{format:?}");
@@ -440,8 +439,7 @@ mod tests {
             lyrics: "[00:01.00] First line\n[00:02.50] Second line".into(),
             ..track()
         };
-        let m4a = crate::m4a::supports(true).then_some(Format::Alac);
-        for format in [Format::Flac, Format::Opus, Format::Mp3].into_iter().chain(m4a) {
+        for format in [Format::Flac, Format::Opus, Format::Mp3, Format::Alac] {
             let path = write(&second_of_sound(16), &tags, &settings, format).unwrap();
             let read = read_tags(&path).unwrap();
             let value = |key: &str| read.iter().filter(|(k, _)| k == key).map(|(_, v)| v.as_str()).collect::<Vec<_>>().join(" | ");

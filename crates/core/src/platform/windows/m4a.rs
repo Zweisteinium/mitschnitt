@@ -9,7 +9,7 @@ use windows::core::HSTRING;
 use crate::audio::Audio;
 
 /// Windows has both encoders built in.
-pub fn supports(_alac: bool) -> bool {
+pub fn supports_aac() -> bool {
     true
 }
 

@@ -22,8 +22,6 @@ use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use super::devices::{com_init, device_id, enumerator, wave_format};
 use crate::monitor::MonitorState;
 
-pub const SUPPORTED: bool = true;
-
 /// Beyond this much queued audio, the oldest is dropped down to the target.
 const MAX_QUEUE_MS: usize = 250;
 const TARGET_QUEUE_MS: usize = 60;

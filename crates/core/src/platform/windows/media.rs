@@ -117,11 +117,11 @@ impl Watcher {
         if stale {
             let props = self.session.TryGetMediaPropertiesAsync()?.join()?;
             let track = Track { title: props.Title()?.to_string(), artist: props.Artist()?.to_string(), album: props.AlbumTitle()?.to_string(), duration_ms };
-            if length_changed {
-                let old = self.track.as_ref().map(|t| (t.title.clone(), t.artist.clone())).unwrap_or_default();
-                if (track.title.clone(), track.artist.clone()) == old {
-                    self.unsettled.get_or_insert((Instant::now(), old.0, old.1));
-                }
+            if length_changed
+                && let Some(old) = &self.track
+                && (&old.title, &old.artist) == (&track.title, &track.artist)
+            {
+                self.unsettled.get_or_insert_with(|| (Instant::now(), old.title.clone(), old.artist.clone()));
             }
             if let Some((since, title, artist)) = &self.unsettled
                 && (track.title != *title || track.artist != *artist || since.elapsed() >= SETTLE)
@@ -134,9 +134,7 @@ impl Watcher {
         let track = self.track.clone().filter(|t| self.unsettled.is_none() && !t.title.is_empty() && t.duration_ms > 0);
         Ok(Media { playing, track, position_ms })
     }
-}
 
-impl Watcher {
     pub fn control(&self, control: Control) -> std::result::Result<(), String> {
         let op = match control {
             Control::Play => self.session.TryPlayAsync(),

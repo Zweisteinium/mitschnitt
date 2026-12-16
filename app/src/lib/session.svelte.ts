@@ -41,8 +41,6 @@ class Session {
   monitorVolume = $state<number | null>(null);
   /** Recordings in a row that didn't arrive bit-exact: a lossy stream, or a Spotify setting that changes the sound. */
   altered = $state(0);
-  /** Files older than this are history, newer ones are in this run's list. */
-  readonly startedAt = Date.now();
   #nextId = 0;
   #polling = false;
   #shown = "";

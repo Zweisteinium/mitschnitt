@@ -275,8 +275,9 @@ impl Passive {
         if silent && !self.ending() {
             self.drop_recording(Reason::Underrun, &mut events);
         }
-        let gap_packet = flags & FLAG_GAP != 0;
-        if let (true, State::Recording { samples, gap, .. }) = (gap_packet, &mut self.state) {
+        if flags & FLAG_GAP != 0
+            && let State::Recording { samples, gap, .. } = &mut self.state
+        {
             gap.get_or_insert(samples.len() / self.channels);
         }
 
@@ -535,10 +536,6 @@ impl Passive {
         }
     }
 
-    pub fn armed(&self) -> bool {
-        matches!(self.state, State::Armed { .. })
-    }
-
     pub fn stop(&mut self) -> Vec<Event> {
         let events = self.interrupt(Reason::Stopped);
         self.state = State::Idle;
@@ -614,8 +611,7 @@ impl Passive {
         let mut samples = Vec::with_capacity(expected * self.channels);
         let first = (start - self.ring_first) as usize;
         samples.extend(self.ring.range(first * self.channels..));
-        let off: Vec<usize> = self.ring_off.range(first..).enumerate().filter(|(_, o)| **o).map(|(i, _)| i).collect();
-        let (off, tail_off): (Vec<usize>, Vec<usize>) = off.into_iter().partition(|i| *i < expected);
+        let (off, tail_off): (Vec<usize>, Vec<usize>) = self.ring_off.range(first..).enumerate().filter(|(_, o)| **o).map(|(i, _)| i).partition(|i| *i < expected);
         let (off_grid, off_span) = (off.len(), off.first().zip(off.last()).map(|(a, b)| (*a, *b)));
         // A start belongs to exactly one track.
         self.starts.retain(|s| *s > start);
@@ -753,7 +749,7 @@ mod tests {
         feed(&mut p, &raw[..800], &mut ev); // audio starts before the metadata arrives ...
         ev.extend(p.media(playing(&t, 50))); // ... which reports ~50 ms in
         feed(&mut p, &raw[800..], &mut ev);
-        let done = ev.iter().find_map(|e| match e { Event::Completed { samples, .. } => Some(samples), _ => None }).expect("completed");
+        let done = completed(&ev).0;
         assert_eq!(done.len(), ms_to_frames(2_000, RATE) * 2);
         assert_eq!(done[..], orig[..done.len()], "restored samples must equal the master exactly");
         assert!(ev.iter().any(|e| matches!(e, Event::Completed { off_grid: 0, .. })), "an untouched source is on the grid");
@@ -949,7 +945,7 @@ mod tests {
         ev.extend(p.push(&vec![0.0; lead * 2], lead, 0)); // stream starts: rendered zeros ...
         feed(&mut p, &raw_body, &mut ev); // ... then the music
         silence(&mut p, 300, &mut ev);
-        let done = ev.iter().find_map(|e| match e { Event::Completed { samples, .. } => Some(samples), _ => None }).expect("completed");
+        let done = completed(&ev).0;
         assert!(done[..lead * 2].iter().all(|s| *s == 0), "leading silence kept");
         assert_eq!(done[lead * 2..], body[..], "then the master, exactly");
     }
@@ -1002,10 +998,6 @@ mod tests {
         // Windows renders zeros while paused: only the time of Play tells where the master's 2 s of silence begin.
         let t = track(5_000);
         let (orig, raw) = master(ms_to_frames(3_000, RATE), 12);
-        let zeros = |p: &mut Passive, ms: u64, ev: &mut Vec<Event>| {
-            let n = ms_to_frames(ms, RATE);
-            ev.extend(p.push(&vec![0.0; n * 2], n, 0));
-        };
         let mut p = Passive::new(RATE, 2, GAIN);
         let mut ev = Vec::new();
         zeros(&mut p, 1_000, &mut ev);
@@ -1014,8 +1006,7 @@ mod tests {
         zeros(&mut p, PLAY_TO_SOUND_MS + 2_000, &mut ev);
         feed(&mut p, &raw, &mut ev);
         zeros(&mut p, 500, &mut ev);
-        let done = ev.iter().find_map(|e| match e { Event::Completed { samples, end_proven, .. } => Some((samples, *end_proven)), _ => None });
-        let (samples, end_proven) = done.expect("completed");
+        let (samples, end_proven) = completed(&ev);
         let lead = ms_to_frames(2_000, RATE) * 2;
         assert!(end_proven && samples.len() == lead + orig.len(), "{} samples", samples.len());
         assert!(samples[..lead].iter().all(|s| *s == 0) && samples[lead..] == orig[..]);
@@ -1216,8 +1207,6 @@ mod tests {
         }
     }
 
-    /// Both seen in a real run: the title missing for a moment mid-track, and the song repeating at its end. A real
-    /// pause at the end still costs the recording.
     /// Seen on Linux: the next title up to 1.52 s before the end. A change earlier than 2 s still ends the recording.
     #[test]
     fn the_next_title_shortly_before_the_end_keeps_the_recording() {
@@ -1236,6 +1225,8 @@ mod tests {
         }
     }
 
+    /// Both seen in a real run: the title missing for a moment mid-track, and the song repeating at its end. A real
+    /// pause at the end still costs the recording.
     #[test]
     fn a_missing_title_or_a_restart_at_the_end_keeps_the_recording() {
         let t = track(3_000);

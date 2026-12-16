@@ -35,7 +35,7 @@
     void api
       .history()
       .then((records) => {
-        rows = records.map((r) => ({ r, q: quality(r.verdict, r.master, r.exact, r.faded, r.lossy, r.file, r.issues ?? [], r.format), at: new Date(r.at), origin: origin(r), text: `${r.track.artist} ${r.track.title} ${r.track.album}`.toLowerCase() }));
+        rows = records.map((r) => ({ r, q: quality(r.verdict, r.master, r.exact, r.faded, r.lossy, r.file, r.issues, r.format), at: new Date(r.at), origin: origin(r), text: `${r.track.artist} ${r.track.title} ${r.track.album}`.toLowerCase() }));
       })
       .catch((e) => (session.error = String(e)));
   });
@@ -56,7 +56,7 @@
     <div class="filters mono" role="radiogroup" aria-label="Quality">
       {#each filters as f}
         <button role="radio" aria-checked={filter === f.tag} class:on={filter === f.tag} disabled={f.tag !== "" && !counts[f.tag]} onclick={() => ((filter = f.tag), (shown = PAGE))}>
-          {f.label}<span class="n">{counts[f.tag] ?? 0}</span>
+          {f.label}<span class="n">{counts[f.tag]}</span>
         </button>
       {/each}
     </div>
@@ -71,7 +71,7 @@
   {:else}
     <ul>
       {#each matching.slice(0, shown) as { r, q, at, origin } (r.at + r.file)}
-        <TrackRow track={r.track} {q} {at} whenText={when(at)} card={fileCard({ ...r, issues: r.issues ?? [] }, at, origin)} file={r.file} gone={!r.exists} note={origin} facts={facts(r.track.duration_ms, r.size)} tagged />
+        <TrackRow track={r.track} {q} {at} whenText={when(at)} card={fileCard(r, at, origin)} file={r.file} gone={!r.exists} note={origin} facts={facts(r.track.duration_ms, r.size)} tagged />
       {/each}
     </ul>
     {#if matching.length > shown}

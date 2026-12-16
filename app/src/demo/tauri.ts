@@ -111,7 +111,7 @@ let snapshot: RecorderSnapshot = {
   user: "anna",
   host: "echolot.example.org",
   device: "STUDIO-PC",
-  state: linux ? "busy" : "recording",
+  state: linux ? "idle" : "recording",
   detail: "",
   session,
   current: rick,
@@ -156,7 +156,7 @@ const history: HistoryRecord[] = [
 ];
 
 // This run so far, oldest first: the labels worth seeing. Rick's first try had a dropout, so he plays again now.
-type Saved = { verdict: "info" | "altered" | "corrupt"; master: "bit16_exact" | "bit16_partly" | "bit24"; exact: boolean; faded: boolean; lossy: "source" | null; issues: string[] };
+type Saved = Pick<HistoryRecord, "verdict" | "master" | "exact" | "faded" | "lossy" | "issues">;
 const exact: Saved = { verdict: "info", master: "bit16_exact", exact: true, faded: false, lossy: null, issues: [] };
 const earlierSongs: [number, Track, Saved, string, string][] = [
   [16, { title: "Sandstorm", artist: "Darude", album: "Before the Storm", duration_ms: 225_000 }, exact, "filed", "added to the library"],
@@ -206,7 +206,7 @@ function setSession(state: EcholotSession["state"]) {
 
 const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
   sources: () => [{ id: "spotify", name: "Spotify", running: true, playing: true, title: rick.title, artist: rick.artist }],
-  platform: () => (linux ? { os: "linux", monitor: false, media_keys: false, gain: 1, alac: true, aac: true } : { os: "windows", monitor: true, media_keys: true, gain: 0.5, alac: true, aac: true }),
+  platform: () => (linux ? { os: "linux", media_keys: false, gain: 1, aac: true } : { os: "windows", media_keys: true, gain: 0.5, aac: true }),
   get_settings: () => settings,
   save_settings: (a) => Object.assign(settings, a.settings),
   health: () => checks,
@@ -241,10 +241,10 @@ export async function getVersion(): Promise<string> {
 // Once both stores have subscribed. `?idle`: before Start.
 if (!new URLSearchParams(location.search).has("idle")) setTimeout(start, 300);
 
-// `?click=Setup&click=History`: click those buttons (by their text, or label for icons) once the demo runs, for screenshots of them.
+// `?click=Setup&click=Library`: click those buttons (by their text, or label for icons) once the demo runs, for screenshots of them.
 setTimeout(async () => {
   for (const text of new URLSearchParams(location.search).getAll("click")) {
-    const target = [...document.querySelectorAll<HTMLElement>("button, summary")].find((e) => (e.textContent?.trim() || e.getAttribute("aria-label"))?.toLowerCase().startsWith(text.toLowerCase()));
+    const target = [...document.querySelectorAll("button")].find((e) => (e.textContent?.trim() || e.getAttribute("aria-label"))?.toLowerCase().startsWith(text.toLowerCase()));
     target?.click();
     await new Promise((done) => setTimeout(done, 200));
   }

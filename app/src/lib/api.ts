@@ -45,7 +45,7 @@ export type Settings = {
   lyrics: boolean;
 };
 
-export type Platform = { os: string; monitor: boolean; media_keys: boolean; gain: number; alac: boolean; aac: boolean };
+export type Platform = { os: string; media_keys: boolean; gain: number; aac: boolean };
 
 export type CheckState = "ok" | "warn" | "bad" | "check";
 export type Check = { id: string; title: string; state: CheckState; detail: string; fix: string | null };
@@ -71,7 +71,7 @@ export type RecorderSnapshot = {
   user: string;
   host: string;
   device: string;
-  state: "idle" | "busy" | "recording" | "setup" | null;
+  state: "idle" | "recording" | "setup" | null;
   detail: string;
   session: EcholotSession | null;
   current: Track | null;
@@ -133,12 +133,12 @@ export const api = {
   onUpdate: (handler: (u: Update) => void) => listen<Update>("update", (e) => handler(e.payload)),
 };
 
-/** File size as Explorer counts it (1 MB = 1024 KB). */
 /** One decimal at most, none when it is 0: 24 MB, 22.8 MB, 44.1 kHz, 48 kHz. */
 export function num(x: number): string {
   return String(Math.round(x * 10) / 10);
 }
 
+/** File size as Explorer counts it (1 MB = 1024 KB). */
 export function megabytes(bytes: number): string {
   return `${num(bytes / 1048576)} MB`;
 }

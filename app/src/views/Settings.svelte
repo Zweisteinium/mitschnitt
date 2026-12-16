@@ -7,10 +7,10 @@
   import { session } from "../lib/session.svelte";
 
   const s = $derived(session.settings);
-  type Choice = { value: Format; label: string; note: string; needs?: "alac" | "aac" };
+  type Choice = { value: Format; label: string; note: string; needs?: "aac" };
   const losslessFormats: Choice[] = [
     { value: "flac", label: "FLAC", note: "Lossless, 16 or 24 bit like the master. Plays everywhere except Apple Music." },
-    { value: "alac", label: "ALAC", note: "Lossless .m4a for Apple Music and iPhone.", needs: "alac" },
+    { value: "alac", label: "ALAC", note: "Lossless .m4a for Apple Music and iPhone." },
   ];
   const lossyFormats: Choice[] = [
     { value: "flac", label: "FLAC", note: "Exactly as streamed, about 4× the size of Opus." },
@@ -57,7 +57,7 @@
     <span class="name mono">{name}</span>
     <div class="seg">
       {#each choices as f}
-        {@const off = f.needs !== undefined && session.platform?.[f.needs] === false}
+        {@const off = missing.includes(f)}
         <button class:on={settings[key] === f.value} disabled={off} title={off ? "Needs ffmpeg, which isn't installed" : undefined} onclick={() => set(key, f.value)}>{f.label}</button>
       {/each}
     </div>
@@ -103,7 +103,7 @@
           spellcheck="false"
         />
         <span class="note muted"><code>{"{artist}"}</code> <code>{"{title}"}</code> <code>{"{album}"}</code> <code>{"{album_artist}"}</code> <code>{"{track}"}</code> · <code>/</code> makes folders</span>
-        <span class="note mono preview">→ {preview}</span>
+        <span class="note mono">→ {preview}</span>
       </label>
 
       <p class="muted rate">The sample rate stays as streamed. Opus is always 48 kHz.</p>
@@ -209,7 +209,7 @@
   </div>
   <p class="about muted">
     Mitschnitt is open source:
-    <button class="link mono" onclick={() => api.open("https://github.com/Zweisteinium/mitschnitt")}>github.com/Zweisteinium/mitschnitt</button>
+    <button class="link" onclick={() => api.open("https://github.com/Zweisteinium/mitschnitt")}>github.com/Zweisteinium/mitschnitt</button>
     – ideas, bugs and a star are welcome there.
   </p>
 {/if}
@@ -227,7 +227,6 @@
     padding: 0;
     color: var(--accent);
     font: inherit;
-    cursor: pointer;
   }
 
   .link:hover {
@@ -244,10 +243,6 @@
   .dev .title,
   .dev .note {
     display: block;
-  }
-
-  .dev .note {
-    font-size: 12px;
   }
 
   .dev label {
@@ -409,7 +404,6 @@
     margin: -4px 0 14px;
     padding: 8px 10px;
     font-size: 12px;
-    line-height: 1.5;
     color: var(--accent);
     border: 1px solid var(--line);
     background: color-mix(in srgb, var(--accent) 6%, transparent);
@@ -418,10 +412,6 @@
   code {
     font-family: var(--mono);
     color: var(--accent);
-  }
-
-  .preview {
-    color: var(--text);
   }
 
   .rate {

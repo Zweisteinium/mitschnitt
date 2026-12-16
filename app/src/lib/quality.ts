@@ -1,6 +1,6 @@
 import { clock, megabytes, readable, type Format, type Lossy, type Master, type Severity, type Track } from "./api";
 
-export type Tone = "ok" | "lossy" | "warn" | "bad" | "muted";
+type Tone = "ok" | "lossy" | "warn" | "bad" | "muted";
 export type Quality = { tone: Tone; tag: string; text: string };
 export type Card = { facts: [string, string][]; findings: string[] };
 
@@ -10,18 +10,18 @@ const exactTime = (d: Date) => d.toLocaleString([], { dateStyle: "medium", timeS
 export const when = (d: Date) => (d.toDateString() === new Date().toDateString() ? time(d) : d.toLocaleDateString([], { day: "numeric", month: "short" }));
 
 /** A finding's gist for the row: up to its details ("end not verified: no pause …" -> "End not verified"). */
-export function headline(issue: string | undefined): string {
-  const gist = readable((issue ?? "").split(/: | \(/)[0]);
+export function headline(issue: string): string {
+  const gist = readable(issue.split(/: | \(/)[0]);
   return gist.charAt(0).toUpperCase() + gist.slice(1);
 }
 
 const bits = (master: Master) => (master === "bit24" ? "24-bit" : "16-bit");
 
-export const formatNames: Record<Format, string> = { flac: "FLAC", alac: "ALAC", opus: "Opus 256", aac: "AAC 192", mp3: "MP3 320" };
-export const lossless = (f: Format) => f === "flac" || f === "alac";
+const formatNames: Record<Format, string> = { flac: "FLAC", alac: "ALAC", opus: "Opus 256", aac: "AAC 192", mp3: "MP3 320" };
+const lossless = (f: Format) => f === "flac" || f === "alac";
 
 /** What a file holds: older history lines know only their extension (and had no .m4a). */
-export function formatOf(file: string | null, format: Format | null | undefined): Format | null {
+function formatOf(file: string | null, format: Format | null | undefined): Format | null {
   if (format) return format;
   const ext = file?.split(".").pop()?.toLowerCase();
   return ext === "mp3" || ext === "opus" || ext === "flac" ? ext : null;
@@ -44,7 +44,7 @@ export function quality(verdict: Severity, master: Master, exact: boolean, faded
 
 export const facts = (durationMs: number, size: number) => `${clock(durationMs)} · ${megabytes(size)}`;
 
-export type Saved = { track: Track; file: string | null; size: number; format?: Format | null; master: Master; exact: boolean; faded: boolean; lossy: Lossy | null; issues: string[]; frames: number | null; peak_dbfs: number | null };
+type Saved = { track: Track; file: string | null; size: number; format?: Format | null; master: Master; exact: boolean; faded: boolean; lossy: Lossy | null; issues: string[]; frames: number | null; peak_dbfs: number | null };
 
 /** A card line, left out without a value. */
 const fact = (label: string, value: string | null | undefined): [string, string][] => (value ? [[label, value]] : []);

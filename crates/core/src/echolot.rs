@@ -1,7 +1,6 @@
 //! Echolot API. Connecting is a PKCE sign-in: the approval page sends the browser back to
 //! `mitschnitt://connected?code=…&state=…`, and code plus verifier buy a long-lived token (kept in the credential store).
 
-use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
@@ -18,10 +17,6 @@ pub fn app() -> String {
     format!("Mitschnitt {}", env!("CARGO_PKG_VERSION"))
 }
 
-pub fn platform() -> &'static str {
-    std::env::consts::OS
-}
-
 pub fn pc_name() -> String {
     ["COMPUTERNAME", "HOSTNAME"]
         .iter()
@@ -30,7 +25,7 @@ pub fn pc_name() -> String {
         .unwrap_or_else(|| "Mitschnitt".into())
 }
 
-/// `https://Host/path/` -> `https://host/path`; a bare host gets `https://`.
+/// Without trailing slashes; a bare host gets `https://`.
 pub fn normalize_url(url: &str) -> String {
     let url = url.trim().trim_end_matches('/');
     if url.contains("://") { url.to_owned() } else { format!("https://{url}") }
@@ -96,7 +91,6 @@ pub struct Item {
     pub album: String,
     #[serde(default)]
     pub duration_ms: u64,
-    #[serde(default)]
     pub isrc: Option<String>,
     pub upload: String,
     pub result: String,
@@ -120,7 +114,6 @@ impl Item {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Poll {
     pub item: Option<Item>,
-    #[serde(default)]
     pub session: Option<SessionInfo>,
 }
 
@@ -130,7 +123,6 @@ pub struct Me {
     pub user: String,
     #[serde(default)]
     pub echolot: String,
-    #[serde(default)]
     pub session: Option<SessionInfo>,
 }
 
@@ -147,7 +139,6 @@ pub struct Filed {
     pub result: String,
     #[serde(default)]
     pub detail: String,
-    #[serde(default)]
     pub session: Option<SessionInfo>,
 }
 
@@ -155,7 +146,6 @@ pub struct Filed {
 #[serde(rename_all = "snake_case")]
 pub enum DeviceState {
     Idle,
-    Busy,
     Recording,
     Setup,
 }
@@ -258,8 +248,7 @@ impl Client {
     }
 
     pub fn upload(&self, item: &Item, file: &Path, note: Option<&str>) -> Result<Filed, Error> {
-        let mut data = Vec::new();
-        std::fs::File::open(file).and_then(|mut f| f.read_to_end(&mut data)).map_err(|e| Error::Network(format!("read {}: {e}", file.display())))?;
+        let data = std::fs::read(file).map_err(|e| Error::Network(format!("read {}: {e}", file.display())))?;
         let boundary = format!("mitschnitt{}", random_token(12));
         let name = file.file_name().map(|n| n.to_string_lossy().replace('"', "'")).unwrap_or_else(|| "recording.flac".into());
         let mut body = Vec::with_capacity(data.len() + 1024);
@@ -322,7 +311,7 @@ impl Pairing {
     }
 
     pub fn claim(&self, code: &str, name: &str) -> Result<Connected, Error> {
-        let body = json!({ "code": code.trim(), "verifier": self.verifier, "name": name, "app": app(), "platform": platform() });
+        let body = json!({ "code": code.trim(), "verifier": self.verifier, "name": name, "app": app(), "platform": std::env::consts::OS });
         parse(check(agent(Duration::from_secs(30)).post(&format!("{}/api/recorder/connect", self.base)).send_json(&body))?)
     }
 }
@@ -494,7 +483,6 @@ pub struct ExportTrack {
     pub album: String,
     #[serde(default)]
     pub duration_ms: u64,
-    #[serde(default)]
     pub isrc: Option<String>,
 }
 

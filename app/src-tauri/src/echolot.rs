@@ -136,7 +136,7 @@ fn claim(handle: &AppHandle, code: &str, state: Option<&str>) -> Result<(), Stri
     let state = handle.state::<App>();
     {
         let mut settings = lock(&state.settings)?;
-        settings.echolot_url = pairing.base.clone();
+        settings.echolot_url = pairing.base;
         let _ = settings.save(&mitschnitt_core::settings::Settings::default_path());
     }
     resume(handle)
@@ -210,7 +210,6 @@ pub async fn echolot_session(action: String, handle: AppHandle) -> Result<(), St
     let recorder = lock(&handle.state::<Echolot>().recorder)?.clone().ok_or("not connected")?;
     recorder.session(&action, &*host(&handle))
 }
-
 
 #[tauri::command]
 pub fn echolot_list(json: String, handle: AppHandle) -> Result<(), String> {

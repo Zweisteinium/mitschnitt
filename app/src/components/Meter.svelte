@@ -32,7 +32,6 @@
     return `rgb(${ca.map((c, k) => Math.round(c + (cb[k] - c) * t)).join(" ")})`;
   }
 
-  /** A value gliding from `from` to `to`, started at `at`. */
   type Glide = { from: number; to: number; at: number };
   const value = (g: Glide, now: number) => g.from + (g.to - g.from) * (GLIDE_MS ? Math.min(1, (now - g.at) / GLIDE_MS) : 1);
   const glide = (g: Glide, to: number, now: number): Glide => ({ from: value(g, now), to, at: now });
@@ -47,8 +46,8 @@
 
   $effect(() => {
     const now = performance.now();
-    levels = levels.map((g, c) => glide(g, position(rms[c] ?? 0), now));
-    peaks = peaks.map((g, c) => glide(g, position(peak[c] ?? 0), now));
+    levels = levels.map((g, c) => glide(g, position(rms[c]), now));
+    peaks = peaks.map((g, c) => glide(g, position(peak[c]), now));
     if (!GLIDE_MS) draw(now);
     else if (!frame) frame = requestAnimationFrame(tick);
   });
@@ -60,7 +59,7 @@
   }
 
   function draw(now = performance.now()) {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = window.devicePixelRatio;
     const px = (v: number) => Math.max(1, Math.round(v * dpr));
     const [bar, barGap, overhang, line, gap] = [px(BAR), px(BAR_GAP), px(OVERHANG), px(LINE), px(GAP)];
     const w = Math.round(width * dpr);

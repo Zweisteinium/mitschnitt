@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub use crate::platform::os::monitor::{Monitor, SUPPORTED};
+pub use crate::platform::os::monitor::Monitor;
 
 #[derive(Default)]
 pub struct MonitorState {

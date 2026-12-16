@@ -16,9 +16,10 @@
     <span class="label mono muted">Source</span>
     <div class="options" role="radiogroup" aria-label="Source">
       {#each session.sources as s (s.id)}
-        <button class="option" role="radio" aria-checked={session.selected === s.id} disabled={!s.running} onclick={() => (session.selected = s.id)} title={!s.running ? "not running" : s.title ? `${s.artist} – ${s.title}` : "ready"}>
+        {@const what = !s.running ? "not running" : s.title ? `${s.artist} – ${s.title}` : "ready"}
+        <button class="option" role="radio" aria-checked={session.selected === s.id} disabled={!s.running} onclick={() => (session.selected = s.id)} title={what}>
           <span class="name">{s.name}</span>
-          <span class="what muted">{!s.running ? "not running" : s.title ? `${s.artist} – ${s.title}` : "ready"}</span>
+          <span class="what muted">{what}</span>
           {#if s.playing}<span class="live mono">live</span>{/if}
         </button>
       {/each}
@@ -50,7 +51,6 @@
 
   .device {
     min-width: 0;
-    flex: 0 1 auto;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

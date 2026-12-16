@@ -503,9 +503,9 @@ mod queue {
             None => line.trim().to_owned(),
         };
         let connected = pairing.claim(&code, &name).map_err(|e| e.to_string())?;
-        let saved = store::Saved { base: pairing.base.clone(), user: connected.user.clone(), recorder: connected.recorder.clone() };
+        let saved = store::Saved { base: pairing.base, user: connected.user, recorder: connected.recorder };
         store::save(&saved, &connected.token)?;
-        println!("Connected · {}@{} (device \"{}\")", connected.user, echolot::host(&pairing.base), connected.recorder.name);
+        println!("Connected · {}@{} (device \"{}\")", saved.user, echolot::host(&saved.base), saved.recorder.name);
         Ok(())
     }
 }

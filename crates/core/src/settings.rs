@@ -54,7 +54,7 @@ pub struct Settings {
     pub lossless_format: Format,
     /// For lossy streams: a lossy format encodes them a second time.
     pub lossy_format: Format,
-    /// File name without extension; `{artist}`, `{title}`, `{album}`; `/` creates folders.
+    /// File name without extension; `{artist}`, `{title}`, `{album}`, `{album_artist}`, `{track}`; `/` creates folders.
     pub template: String,
     /// Keep files the forensic check marks as altered or corrupt.
     pub keep_flagged: bool,

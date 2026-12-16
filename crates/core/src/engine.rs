@@ -20,7 +20,7 @@ use crate::guard::Guard;
 use crate::media::{self, Control, Extra, Repeat, Watcher};
 use crate::monitor::{Monitor, MonitorState};
 use crate::output;
-use crate::passive::{Event, Passive, Reason, Status, Track};
+use crate::passive::{Event, Media, Passive, Reason, Status, Track};
 use crate::power::KeepAwake;
 use crate::profile::Profile;
 use crate::runner::{Action, Job, Outcome, Runner, Written};
@@ -93,7 +93,7 @@ impl Trace {
         self.frame += p.frames as u64;
     }
 
-    fn media(&mut self, m: &crate::passive::Media) {
+    fn media(&mut self, m: &Media) {
         use std::io::Write;
         let what = match &m.track {
             Some(t) => format!("{}\t{} - {}\t{}", m.playing, t.artist, t.title, t.duration_ms),
@@ -131,8 +131,8 @@ pub enum Update {
     Writing { track: Track },
     Exists { track: Track, file: String },
     /// `file`: `None` when a flagged file was removed. `exact`: every sample arrived untouched. `faded`: all but the
-    /// player's fade-in did. `lossy`: saved as MP3 (manual) or uploaded as it came (Echolot judges it itself).
-    /// `peak_dbfs`: `None` for digital silence.
+    /// player's fade-in did. `lossy`: saved in the lossy format (manual) or uploaded as it came (Echolot judges it
+    /// itself). `peak_dbfs`: `None` for digital silence.
     /// `format`: what the file holds (.m4a is AAC or ALAC).
     Saved { track: Track, file: Option<String>, size: u64, format: Format, verdict: Severity, master: Master, exact: bool, faded: bool, lossy: Option<Lossy>, issues: Vec<String>, echolot: bool, frames: u64, peak_dbfs: Option<f64> },
     Failed { track: Track, error: String },
@@ -260,7 +260,6 @@ struct Restore {
     unmute_listen: bool,
     rate: Option<u32>,
     /// The player's repeat mode before a queue song switched it to repeat-one.
-    #[serde(default)]
     repeat: Option<Repeat>,
 }
 
@@ -270,9 +269,8 @@ impl Restore {
     }
 
     fn save(&self) {
-        let path = Self::path();
-        let _ = std::fs::create_dir_all(path.parent().unwrap_or(&path));
-        let _ = std::fs::write(&path, serde_json::to_string(self).unwrap_or_default());
+        let _ = std::fs::create_dir_all(crate::settings::state_dir());
+        let _ = std::fs::write(Self::path(), serde_json::to_string(self).unwrap_or_default());
     }
 
     fn load() -> Option<Restore> {
@@ -325,12 +323,12 @@ struct QueueRun {
     /// The runner's stage as last logged.
     stage: &'static str,
     /// What the player showed as last logged while a song starts: a failed start is explained by it.
-    shown: (bool, Option<crate::passive::Track>),
-    track: Option<crate::passive::Track>,
+    shown: (bool, Option<Track>),
+    track: Option<Track>,
 }
 
 impl QueueRun {
-    fn log_stage(&mut self, media: Option<&crate::passive::Media>) -> Option<&'static str> {
+    fn log_stage(&mut self, media: Option<&Media>) -> Option<&'static str> {
         let stage = self.runner.stage();
         if let Some(t) = media.and_then(|m| m.track.clone()) {
             self.track = Some(t);
@@ -351,7 +349,7 @@ impl QueueRun {
     }
 }
 
-fn show(m: &crate::passive::Media) -> String {
+fn show(m: &Media) -> String {
     let track = m.track.as_ref().map_or("-".into(), |t| format!("\"{} - {}\"", t.artist, t.title));
     format!("{} {track} @{:.1}s", if m.playing { "playing" } else { "paused" }, m.position_ms as f64 / 1000.0)
 }
@@ -367,7 +365,7 @@ struct Session {
     /// Read when the current recording started.
     extra: Option<(Track, Extra)>,
     /// The last media snapshot.
-    player: crate::passive::Media,
+    player: Media,
     /// When the player's cover is read once more: right after a change it may still show the previous one.
     cover_again: Option<Instant>,
     /// "Record from start": paused at the first instant, seeked to 0:00 at the second.
@@ -398,7 +396,7 @@ impl Session {
         let root = sessions::find_app(profile.exe, &procs).ok_or_else(|| format!("{} is not running.", profile.name))?;
         let tree = sessions::tree(root.pid, &procs);
         let listen = sessions::listen_volumes();
-        let unmute_listen = crate::monitor::SUPPORTED && sessions::muted(&listen).iter().any(|m| !m);
+        let unmute_listen = sessions::muted(&listen).iter().any(|m| !m);
         // Without an audio stream yet (Linux players open one on play), the volume is learnt when it appears.
         let app_controls = sessions::app_volumes(&tree);
         let app_volume = sessions::get(&app_controls).into_iter().reduce(f32::max);
@@ -440,7 +438,7 @@ impl Session {
                 return Err(e);
             }
         };
-        let monitor = crate::monitor::SUPPORTED.then(|| Monitor::start(endpoint.sample_rate, CHANNELS, GAIN, root.pid)).flatten();
+        let monitor = Monitor::start(endpoint.sample_rate, CHANNELS, GAIN, root.pid);
         Ok(Session {
             info: SourceInfo { app: profile.name.to_owned(), device: endpoint.name, rate: endpoint.sample_rate },
             profile: profile.clone(),
@@ -448,15 +446,12 @@ impl Session {
             watcher: session.map(Watcher::new),
             find_at: Instant::now(),
             extra: None,
-            player: crate::passive::Media::default(),
+            player: Media::default(),
             cover_again: None,
             rewind: None,
             repeat_one: false,
             guard: config.settings.protect_media_keys.then(Guard::start).and_then(Result::ok),
-            trace: match &config.trace {
-                Some(dir) => Some(Trace::open(dir).map_err(|e| format!("trace: {e}"))?),
-                None => None,
-            },
+            trace: config.trace.as_deref().map(Trace::open).transpose().map_err(|e| format!("trace: {e}"))?,
             restore,
             passive: Passive::new(endpoint.sample_rate, CHANNELS as usize, GAIN),
             monitor,
@@ -638,7 +633,7 @@ impl Session {
                         self.watcher = None;
                         self.find_at = now;
                     }
-                    None => self.drive(now, &crate::passive::Media::default()),
+                    None => self.drive(now, &Media::default()),
                 }
                 if now >= next_volume {
                     next_volume = now + VOLUME_POLL;
@@ -715,7 +710,7 @@ impl Session {
     }
 
     /// Queue mode, once per media snapshot.
-    fn drive(&mut self, now: Instant, media: &crate::passive::Media) {
+    fn drive(&mut self, now: Instant, media: &Media) {
         let Some(run) = &mut self.queue else { return };
         if run.quiet.is_none()
             && let Some(monitor) = &self.monitor
@@ -762,7 +757,7 @@ impl Session {
 
     /// The queue's rewind for a song played by hand: pause, the gap, 0:00, then play with the recording armed, so the
     /// start is clean (a song started gapless inside an album has none, 4 Nov).
-    fn rewind_step(&mut self, now: Instant, media: &crate::passive::Media) {
+    fn rewind_step(&mut self, now: Instant, media: &Media) {
         match self.rewind {
             Some((paused, None)) if now >= paused + crate::runner::GAP => {
                 self.passive.forget_starts();
@@ -952,7 +947,6 @@ fn check(samples: Vec<i32>, (off_grid, off_span, end_proven): Proof, rate: u32, 
     let mut faded = None;
     let share = off_grid as f64 / audio.frames().max(1) as f64;
     let stream = lossless && !exact && fade.is_none() && share > LOSSY_SHARE;
-    let lossy = stream.then_some(Lossy::Stream);
     if !exact && lossless {
         let text = match fade {
             Some((_, last)) => {
@@ -975,7 +969,7 @@ fn check(samples: Vec<i32>, (off_grid, off_span, end_proven): Proof, rate: u32, 
         report.issues.insert(0, analyze::Issue { severity: Severity::Altered, text: text.into() });
         report.verdict = report.verdict.max(Severity::Altered);
     }
-    let lossy = lossy.or(report.lossy_source.then_some(Lossy::Source));
+    let lossy = stream.then_some(Lossy::Stream).or(report.lossy_source.then_some(Lossy::Source));
     Checked { audio, report, exact, unproven_end, faded, lossy }
 }
 
@@ -1036,10 +1030,11 @@ fn finish(track: Track, mut tags: Tags, samples: Vec<i32>, proof: Proof, rate: u
     arrived(&mut tags, &checked);
     // Labelled and saved for what it is: nothing to hide.
     let flagged = checked.report.verdict > Severity::Info && checked.lossy.is_none();
-    if !flagged || settings.keep_flagged {
+    let keep = !flagged || settings.keep_flagged;
+    if keep {
         add_lyrics(&mut tags, &track, settings);
     }
-    // Lossy content in a lossless file would only pretend to be more: MP3 320 holds what arrived.
+    // Lossy content in a lossless file would only pretend to be more.
     let mut format = if checked.lossy.is_some() { settings.lossy_format } else { settings.lossless_format };
     // The song is kept whatever happens to an encoder (ffmpeg uninstalled, say): FLAC needs none.
     let written = output::write(&checked.audio, &tags, settings, format).or_else(|e| {
@@ -1053,11 +1048,10 @@ fn finish(track: Track, mut tags: Tags, samples: Vec<i32>, proof: Proof, rate: u
     match written {
         Ok(path) => {
             let size = file_size(&path);
-            if flagged && !settings.keep_flagged {
+            if !keep {
                 let _ = std::fs::remove_file(&path);
             }
-            let file = (!flagged || settings.keep_flagged).then_some(path);
-            notify(saved(track, file, size, format, checked, false));
+            notify(saved(track, keep.then_some(path), size, format, checked, false));
         }
         Err(error) => notify(Update::Failed { track, error }),
     }

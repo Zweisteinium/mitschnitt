@@ -293,8 +293,7 @@ impl Conn {
 
     /// A stream with its full info. Native PipeWire apps are known by their client's pid
     /// (PulseAudio apps all share pipewire-pulse's client and name themselves in the stream).
-    pub fn stream(&self, id: u32, info: HashMap<String, String>) -> Object {
-        let mut props = info;
+    pub fn stream(&self, id: u32, mut props: HashMap<String, String>) -> Object {
         let client = props.get("client.id").and_then(|c| c.parse::<u32>().ok());
         let pid = client.and_then(|c| self.objects.borrow().iter().find(|o| o.id == c).and_then(|o| o.get("pipewire.sec.pid").map(str::to_owned)));
         props.extend(pid.map(|pid| ("client.pid".to_owned(), pid)));

@@ -24,8 +24,7 @@ pub fn write(path: &Path, audio: &Audio, tags: &Tags) -> Result<(), String> {
     }
     let err = |e: &dyn std::fmt::Display| format!("opus: {e}");
     let scale = 1.0 / (1u64 << (audio.bits - 1)) as f32;
-    let pcm: Vec<f32> = audio.samples.iter().map(|s| *s as f32 * scale).collect();
-    let mut pcm = resample(&pcm, audio.rate)?;
+    let mut pcm = resample(audio.samples.iter().map(|s| *s as f32 * scale).collect(), audio.rate)?;
     // The song's own length at 48 kHz: the resampler may hand out a frame more (48 001 for a second, measured).
     let frames = (audio.frames() as u64 * RATE as u64).div_ceil(audio.rate as u64) as usize;
     pcm.resize(frames * 2, 0.0);
@@ -65,14 +64,14 @@ pub fn write(path: &Path, audio: &Audio, tags: &Tags) -> Result<(), String> {
     })
 }
 
-fn resample(pcm: &[f32], rate: u32) -> Result<Vec<f32>, String> {
+fn resample(pcm: Vec<f32>, rate: u32) -> Result<Vec<f32>, String> {
     if rate == RATE {
-        return Ok(pcm.to_vec());
+        return Ok(pcm);
     }
     let err = |e: &dyn std::fmt::Display| format!("resample: {e}");
     let frames = pcm.len() / 2;
     let mut resampler = Fft::<f32>::new(rate as usize, RATE as usize, 1024, 2, FixedSync::Input).map_err(|e| err(&e))?;
-    let input = InterleavedSlice::new(pcm, 2, frames).map_err(|e| err(&e))?;
+    let input = InterleavedSlice::new(&pcm, 2, frames).map_err(|e| err(&e))?;
     Ok(resampler.process_all(&input, frames, None).map_err(|e| err(&e))?.take_data())
 }
 

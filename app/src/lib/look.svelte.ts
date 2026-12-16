@@ -1,6 +1,6 @@
 import { api } from "./api";
 
-export type Theme = "dark" | "light";
+type Theme = "dark" | "light";
 export type Accent = "cyan" | "blue" | "violet" | "magenta";
 export type Backdrop = "hex" | "grid" | "waves" | "flow" | "gradient";
 type Choices = { theme: Theme; accent: Accent; backdrop: Backdrop };

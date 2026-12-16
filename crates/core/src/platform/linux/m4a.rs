@@ -10,9 +10,9 @@ use crate::audio::Audio;
 /// Like Windows' encoder, which goes no higher.
 const AAC_BITRATE: &str = "192k";
 
-/// ALAC always; AAC when ffmpeg is installed with its AAC encoder (asked each time: it may come later).
-pub fn supports(alac: bool) -> bool {
-    alac || Command::new("ffmpeg").args(["-hide_banner", "-encoders"]).stdin(Stdio::null()).stderr(Stdio::null()).output().is_ok_and(|out| has_aac(&String::from_utf8_lossy(&out.stdout)))
+/// With ffmpeg and its AAC encoder (asked each time: it may come later). ALAC is built in.
+pub fn supports_aac() -> bool {
+    Command::new("ffmpeg").args(["-hide_banner", "-encoders"]).stdin(Stdio::null()).stderr(Stdio::null()).output().is_ok_and(|out| has_aac(&String::from_utf8_lossy(&out.stdout)))
 }
 
 /// " A....D aac                  AAC (Advanced Audio Coding)", among the others.
@@ -62,7 +62,7 @@ mod tests {
 
     #[test]
     fn aac_is_written_by_ffmpeg_at_the_level_it_came_in() {
-        if !supports(false) {
+        if !supports_aac() {
             return eprintln!("no ffmpeg with AAC, skipped");
         }
         let audio = Audio { rate: 44_100, channels: 2, bits: 24, samples: (0..88_200).map(|i| ((i / 2) as f64 * 0.05).sin()).map(|v| (v * 4e6) as i32).collect() };

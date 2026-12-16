@@ -189,8 +189,6 @@
     box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
     color: var(--text);
     font: 12px/1.45 var(--font);
-    font-style: normal;
-    font-weight: 400;
     cursor: text;
     user-select: text;
   }

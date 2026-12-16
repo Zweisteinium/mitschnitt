@@ -88,7 +88,7 @@
 
   {#if session.listening}
     {#if session.monitorMuted}
-      <div class="notice warn mono">
+      <div class="notice mono">
         <span>Monitor muted – the output device changed.</span>
         <button class="link mono" onclick={() => session.unmuteMonitor()}>Unmute here</button>
       </div>
@@ -111,8 +111,8 @@
         </div>
       {/if}
       <Meter rms={status?.rms ?? [0, 0]} peak={status?.level ?? [0, 0]} />
-      {#if session.platform?.monitor && session.monitorVolume !== null}
-        <label class="volume" title="Mitschnitt in the {session.platform.os === 'windows' ? 'Windows volume mixer' : 'system mixer'}, on a loudness scale">
+      {#if session.monitorVolume !== null}
+        <label class="volume" title="Mitschnitt in the {session.platform?.os === 'windows' ? 'Windows volume mixer' : 'system mixer'}, on a loudness scale">
           <span class="mono muted">Monitor</span>
           <input type="range" min="0" max="1" step="0.01" value={position} oninput={(e) => session.setMonitorVolume(Math.pow(+e.currentTarget.value, 3))} />
           <span class="mono">{Math.round(position * 100)}</span>
@@ -223,13 +223,7 @@
     padding: 7px 10px;
     font-size: 11px;
     letter-spacing: 0.04em;
-    border: 1px solid var(--line);
-    background: color-mix(in srgb, var(--accent) 6%, transparent);
-    color: var(--accent);
-  }
-
-  .notice.warn {
-    border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+    border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
     background: color-mix(in srgb, var(--warn) 6%, transparent);
     color: var(--warn);
   }
@@ -256,10 +250,8 @@
     border: none;
     background: none;
     padding: 0;
-    color: inherit;
     text-decoration: underline;
     text-transform: uppercase;
-    font-size: 11px;
   }
 
   .proof {

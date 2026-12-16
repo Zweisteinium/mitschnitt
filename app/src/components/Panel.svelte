@@ -59,7 +59,7 @@
     color: var(--muted);
   }
 
-  /* The brand's mark, small: the accent the numbers gave. */
+  /* The brand's mark, small. */
   h2::before {
     content: "";
     width: 6px;

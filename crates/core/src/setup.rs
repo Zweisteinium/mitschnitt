@@ -344,7 +344,6 @@ fn spotify_prefs() -> Option<PathBuf> {
         .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
 }
 
-
 #[cfg(test)]
 mod tests {
     #[test]

@@ -220,7 +220,7 @@ pub(crate) mod tests {
             write(&path, &audio).unwrap();
             let out = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&path).args(["-f", "s32le", "-"]).output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-            let samples: Vec<i32> = out.stdout.chunks_exact(4).map(|b| i32::from_le_bytes(b.try_into().unwrap()) >> (32 - bits)).collect();
+            let samples: Vec<i32> = out.stdout.as_chunks::<4>().0.iter().map(|b| i32::from_le_bytes(*b) >> (32 - bits)).collect();
             assert!(samples == audio.samples, "{bits} bit: {} samples back for {}", samples.len(), audio.samples.len());
         }
         std::fs::remove_dir_all(dir).unwrap();
