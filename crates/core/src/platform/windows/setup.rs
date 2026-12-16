@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::{GUID, HRESULT, HSTRING, IUnknown, IUnknown_Vtbl, PCWSTR, w};
 use windows_core::interface;
 
-use super::devices::{com_init, render_endpoints, wave_format};
+use super::devices::{com_init, default_endpoint, render_endpoints, wave_format};
 use crate::devices::Endpoint;
 use crate::profile::Profile;
 use crate::sessions;
@@ -50,17 +50,19 @@ pub fn health(profile: &Profile) -> Vec<Check> {
 
     let procs = sessions::processes();
     if let Some(root) = sessions::find_app(profile.exe, &procs) {
-        let endpoint = sessions::app_endpoint(&sessions::tree(root.pid, &procs));
-        out.push(match endpoint {
-            Some(Endpoint { name, .. }) if name.starts_with(CABLE) => check("route", "App output", State::Ok, format!("{} plays into the cable", profile.name), None),
-            Some(Endpoint { name, .. }) => check(
+        let played = sessions::app_sessions(&sessions::tree(root.pid, &procs));
+        let player = played.iter().find(|(pid, _)| *pid == root.pid).or(played.first()).map(|(_, e)| e);
+        out.push(match (player, cable) {
+            (Some(Endpoint { name, .. }), Some(cable)) if name.starts_with(CABLE) => videos(profile, root.pid, &played, cable),
+            (Some(Endpoint { name, .. }), _) if name.starts_with(CABLE) => check("route", "App output", State::Ok, format!("{} plays into the cable", profile.name), None),
+            (Some(Endpoint { name, .. }), _) => check(
                 "route",
                 "App output",
                 State::Bad,
                 format!("{} plays on \"{name}\" (effects and resampling alter it). Route it to the cable – or by hand: {}", profile.name, profile.output_hint),
                 cable.map(|_| "route_cable"),
             ),
-            None => check("route", "App output", State::Check, format!("{} has no audio stream yet – play something once", profile.name), None),
+            (None, _) => check("route", "App output", State::Check, format!("{} has no audio stream yet – play something once", profile.name), None),
         });
     } else {
         out.push(check("route", "App output", State::Check, format!("{} is not running", profile.name), None));
@@ -73,6 +75,43 @@ pub fn health(profile: &Profile) -> Vec<Check> {
         out.push(check("listen", "\"Listen to this device\"", State::Ok, "Active – Mitschnitt mutes it while listening and monitors itself", None));
     }
     out
+}
+
+/// Spotify's own output setting covers only its player: videos play through a helper process on Windows' default
+/// output, the speakers, unless Spotify is routed to the cable in Windows (2026-12-15: a song with a video had no
+/// sound in the cable twice).
+fn videos(profile: &Profile, root: u32, played: &[(u32, Endpoint)], cable: &Endpoint) -> Check {
+    let ok = check("route", "App output", State::Ok, format!("{} plays into the cable", profile.name), None);
+    if profile.id != "spotify" || routed(root, cable) {
+        return ok;
+    }
+    let detail = |verb: &str, device: &str| {
+        format!(
+            "{name}'s videos {verb} on \"{device}\": its own output setting doesn't cover them. Route all of {name} to the cable – or by hand: Windows Settings → System → Sound → Volume mixer → {name} → Output device → CABLE Input.",
+            name = profile.name
+        )
+    };
+    if let Some((_, helper)) = played.iter().find(|(pid, e)| *pid != root && !e.name.starts_with(CABLE)) {
+        return check("route", "App output", State::Bad, detail("play", &helper.name), Some("route_cable"));
+    }
+    match default_endpoint() {
+        Ok(default) if !default.name.starts_with(CABLE) => check("route", "App output", State::Warn, detail("would play", &default.name), Some("route_cable")),
+        _ => ok,
+    }
+}
+
+/// Whether Windows routes the app to the cable: kept per exe, so for its helper processes too.
+fn routed(pid: u32, cable: &Endpoint) -> bool {
+    let cable = cable.id.to_lowercase();
+    // SAFETY: a system WinRT factory, queried for a running process.
+    policy_config().is_ok_and(|factory| unsafe {
+        [eMultimedia, eConsole].into_iter().all(|role| route::get_persisted(&factory, pid, eRender, role).is_ok_and(|device| device.to_string().to_lowercase().contains(&cable)))
+    })
+}
+
+fn policy_config() -> windows::core::Result<route::IAudioPolicyConfigFactory> {
+    // SAFETY: activation of a system WinRT factory.
+    unsafe { windows::Win32::System::WinRT::RoGetActivationFactory(&HSTRING::from("Windows.Media.Internal.AudioPolicyConfig")) }
 }
 
 /// Returns a message for the user.
@@ -93,10 +132,9 @@ fn route_to_cable(profile: &Profile) -> Result<String, String> {
     let procs = sessions::processes();
     let root = sessions::find_app(profile.exe, &procs).ok_or_else(|| format!("{} is not running", profile.name))?;
     let device = HSTRING::from(format!(r"\\?\SWD#MMDEVAPI#{}#{{e6327cad-dcec-4949-ae8a-991e976a79d2}}", cable.id));
-    // SAFETY: activation of a system WinRT factory; the device string outlives every call.
+    let factory = policy_config().map_err(|e| format!("Windows doesn't offer per-app routing here ({e}). {}", profile.output_hint))?;
+    // SAFETY: the device string outlives every call.
     unsafe {
-        let factory: route::IAudioPolicyConfigFactory = windows::Win32::System::WinRT::RoGetActivationFactory(&HSTRING::from("Windows.Media.Internal.AudioPolicyConfig"))
-            .map_err(|e| format!("Windows doesn't offer per-app routing here ({e}). {}", profile.output_hint))?;
         for pid in sessions::tree(root.pid, &procs) {
             for role in [eMultimedia, eConsole] {
                 route::set_persisted(&factory, pid, eRender, role, &device).ok().map_err(|e| format!("routing failed: {e}"))?;
@@ -138,12 +176,20 @@ mod route {
         fn _17(&self) -> HRESULT;
         fn _18(&self) -> HRESULT;
         fn SetPersistedDefaultAudioEndpoint(&self, pid: u32, flow: EDataFlow, role: ERole, device: *mut std::ffi::c_void) -> HRESULT;
+        fn GetPersistedDefaultAudioEndpoint(&self, pid: u32, flow: EDataFlow, role: ERole, device: *mut HSTRING) -> HRESULT;
     }
 
     /// SAFETY: `factory` must be the real activation factory.
     pub unsafe fn set_persisted(factory: &IAudioPolicyConfigFactory, pid: u32, flow: EDataFlow, role: ERole, device: &HSTRING) -> HRESULT {
         // An HSTRING is a single handle; the callee doesn't take ownership.
         unsafe { factory.SetPersistedDefaultAudioEndpoint(pid, flow, role, std::mem::transmute_copy(device)) }
+    }
+
+    /// SAFETY: as for `set_persisted`. Empty when the app follows Windows' default.
+    pub unsafe fn get_persisted(factory: &IAudioPolicyConfigFactory, pid: u32, flow: EDataFlow, role: ERole) -> windows::core::Result<HSTRING> {
+        let mut device = HSTRING::new();
+        unsafe { factory.GetPersistedDefaultAudioEndpoint(pid, flow, role, &mut device) }.ok()?;
+        Ok(device)
     }
 }
 

@@ -88,7 +88,7 @@ pub fn listen_volumes() -> Vec<Control> {
     Vec::new()
 }
 
-pub fn app_endpoint(tree: &HashSet<u32>) -> Option<Endpoint> {
+pub fn app_endpoint(_root: u32, tree: &HashSet<u32>) -> Option<Endpoint> {
     let conn = Conn::new().ok()?;
     let graph = conn.graph();
     App::new(tree.clone()).sink(&graph).map(|sink| describe(&conn, &graph, sink))

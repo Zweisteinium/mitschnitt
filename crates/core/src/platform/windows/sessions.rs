@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Media::Audio::{
-    AudioSessionStateActive, DEVICE_STATE_ACTIVE, IAudioSessionControl2, IAudioSessionManager2, IMMDevice,
+    AudioSessionStateActive, AudioSessionStateInactive, DEVICE_STATE_ACTIVE, IAudioSessionControl2, IAudioSessionManager2, IMMDevice,
     ISimpleAudioVolume, eRender,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, CoTaskMemFree};
@@ -92,19 +92,32 @@ pub fn listen_volumes() -> Vec<ISimpleAudioVolume> {
 }
 
 /// An active session wins over an idle one.
-pub fn app_endpoint(tree: &HashSet<u32>) -> Option<Endpoint> {
-    let (mut active, mut idle) = (None, None);
+/// Every session of the app's processes with its device: playing ones first, ended ones last.
+pub fn app_sessions(tree: &HashSet<u32>) -> Vec<(u32, Endpoint)> {
+    let mut found = Vec::new();
     let _ = for_each_session(|device, control| {
         // SAFETY: querying our own session control.
         let (pid, state) = unsafe { (control.GetProcessId(), control.GetState()) };
-        if pid.is_ok_and(|pid| tree.contains(&pid)) {
-            let slot = if state.is_ok_and(|s| s == AudioSessionStateActive) { &mut active } else { &mut idle };
-            if slot.is_none() {
-                *slot = Some(device.clone());
-            }
+        if let Ok(pid) = pid
+            && tree.contains(&pid)
+        {
+            let rank = match state {
+                Ok(s) if s == AudioSessionStateActive => 0,
+                Ok(s) if s == AudioSessionStateInactive => 1,
+                _ => 2,
+            };
+            found.push((rank, pid, device.clone()));
         }
     });
-    active.or(idle).and_then(|d| describe(&d).ok())
+    found.sort_by_key(|(rank, ..)| *rank);
+    found.into_iter().filter_map(|(_, pid, device)| Some((pid, describe(&device).ok()?))).collect()
+}
+
+/// Where the app's own process plays: Spotify's videos come from a helper process that may play elsewhere, and
+/// the first session found used to be the helper's (2026-12-15).
+pub fn app_endpoint(root: u32, tree: &HashSet<u32>) -> Option<Endpoint> {
+    let sessions = app_sessions(tree);
+    sessions.iter().find(|(pid, _)| *pid == root).or(sessions.first()).map(|(_, e)| e.clone())
 }
 
 /// Looked up afresh on every call: a restarted app gets new sessions, and older controls silently point at the

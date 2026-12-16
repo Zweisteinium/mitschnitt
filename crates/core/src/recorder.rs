@@ -362,6 +362,8 @@ fn echolot_loop(client: &Client, profile: &Profile, out_dir: &Path, shared_host:
                     if matches!(other, Outcome::NoSound) && !paused_for_sound {
                         paused_for_sound = true;
                         let _ = client.session("pause");
+                        // Shows why at once, not up to a minute later: Spotify playing a video on the speakers, say.
+                        setup.0 = None;
                     }
                     if let Outcome::Setting { reason } = other {
                         hold = Some(if reason == Reason::Crossfade { CROSSFADE } else { VOLUME });

@@ -402,7 +402,7 @@ impl Session {
         let app_volume = sessions::get(&app_controls).into_iter().reduce(f32::max);
         let mut restore = Restore { app: profile.exe.to_owned(), app_volume, unmute_listen, rate: None, repeat: None };
         restore.save();
-        let mut endpoint = match sessions::app_endpoint(&tree) {
+        let mut endpoint = match sessions::app_endpoint(root.pid, &tree) {
             Some(endpoint) => endpoint,
             None => expected_endpoint(profile)?,
         };
