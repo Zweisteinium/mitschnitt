@@ -447,8 +447,10 @@ fn echolot_loop(client: &Client, profile: &Profile, out_dir: &Path, shared_host:
                 let session_running = poll.session.as_ref().is_some_and(SessionInfo::running);
                 if session_running {
                     paused_for_sound = false;
-                    hold = None;
-                    not_started = 0;
+                    // Not on every poll: one comes between any two songs, so it never counted to three (26 Dec).
+                    if hold.take().is_some() {
+                        not_started = 0;
+                    }
                 }
                 publish(snapshot, host, |s| {
                     s.connection = "connected".into();
