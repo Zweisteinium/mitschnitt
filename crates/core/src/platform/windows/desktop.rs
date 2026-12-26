@@ -9,32 +9,53 @@ pub fn open_link(link: &str) -> Result<(), String> {
     if result.0 as usize > 32 { Ok(()) } else { Err(format!("can't open {link} (error {})", result.0 as usize)) }
 }
 
-/// Spotify's own volume to 100 % through its CLI (1.3.13). Spotify shows it nowhere: the slider reached neither its
-/// files nor the CLI's device list, so it is set, not read. The call took 0.2 s, and failed at once with Spotify closed;
-/// Spotify has hung ("not responding") before, so it gets 2 s.
+/// Spotify's own volume to 100 %. Spotify shows it nowhere: the slider reached neither its files nor the CLI's device
+/// list, so it is set, not read.
 pub fn spotify_full_volume() -> Result<(), String> {
+    spotify_cli(&["volume", "1.0"]).map(drop)
+}
+
+/// A track to the running Spotify, played on this PC. Its link would start a second Spotify.exe to hand it over, and
+/// that one asks "The Spotify application is not responding. Would you like to force it to close?" whenever Spotify is
+/// slow to answer: one dialog per song while the PC was locked (16 Dec). The CLI started it in 0.7 s.
+fn spotify_play(link: &str) -> Result<(), String> {
+    let devices: serde_json::Value = serde_json::from_str(&spotify_cli(&["devices", "list", "--format", "json"])?).map_err(|e| e.to_string())?;
+    let this_pc = devices["devices"].as_array().and_then(|d| d.iter().find(|d| d["is_self"] == true)).and_then(|d| d["device_id"].as_str());
+    spotify_cli(&["play", link.trim_end_matches(":play"), "--device", this_pc.ok_or("this PC isn't among Spotify's devices")?]).map(drop)
+}
+
+/// Spotify's own CLI (1.3.13). Its calls took 0.2 to 0.7 s and failed at once with Spotify closed; Spotify has hung
+/// ("not responding") before, so each gets 2 s.
+fn spotify_cli(args: &[&str]) -> Result<String, String> {
     use std::io::Read;
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-    let cli = std::path::PathBuf::from(std::env::var_os("APPDATA").ok_or("no APPDATA")?).join(r"Spotify\spotify_cli.exe");
-    let mut child = Command::new(cli)
-        .args(["volume", "1.0"])
+    let mut child = Command::new(spotify_cli_path().ok_or("no spotify_cli.exe (Spotify 1.3.13+)")?)
+        .args(args)
         .creation_flags(CREATE_NO_WINDOW)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
+    // Read while it runs: a full pipe (a few KB, a long device list) would hold it until the deadline.
+    let out = child.stdout.take();
+    let output = std::thread::spawn(move || {
+        let mut said = String::new();
+        if let Some(mut out) = out {
+            let _ = out.read_to_string(&mut said);
+        }
+        said
+    });
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         match child.try_wait().map_err(|e| e.to_string())? {
-            Some(status) if status.success() => return Ok(()),
             Some(status) => {
-                let mut said = String::new();
-                if let Some(mut out) = child.stdout.take() {
-                    let _ = out.read_to_string(&mut said);
+                let mut said = output.join().unwrap_or_default();
+                if status.success() {
+                    return Ok(said);
                 }
                 if let Some(mut err) = child.stderr.take() {
                     let _ = err.read_to_string(&mut said);
@@ -50,11 +71,16 @@ pub fn spotify_full_volume() -> Result<(), String> {
     }
 }
 
+/// Not with the Microsoft Store app or before Spotify 1.3.13.
+fn spotify_cli_path() -> Option<std::path::PathBuf> {
+    Some(std::path::PathBuf::from(std::env::var_os("APPDATA")?).join(r"Spotify\spotify_cli.exe")).filter(|p| p.is_file())
+}
+
 /// For an app running in the background (`exe`). Spotify brings its window to the front for every link (sometimes
-/// twice while it starts), and Windows lets no other program prevent that. So for a few seconds the focus goes
-/// straight back to the window the user was in, and a window that was minimized (or not running) is minimized
-/// again via its own minimize command. (Moving another app's window from outside, in the middle of its own show,
-/// left Spotify off-screen and unrestorable.)
+/// twice while it starts) and for a play through its CLI while minimized, and Windows lets no other program prevent
+/// that. So for a few seconds the focus goes straight back to the window the user was in, and a window that was
+/// minimized (or not running) is minimized again via its own minimize command. (Moving another app's window from
+/// outside, in the middle of its own show, left Spotify off-screen and unrestorable.)
 pub fn open_link_in_background(link: &str, exe: &str) -> Result<(), String> {
     use std::time::{Duration, Instant};
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -65,13 +91,15 @@ pub fn open_link_in_background(link: &str, exe: &str) -> Result<(), String> {
     let pids = app_pids(exe);
     if !pids.is_empty() && window_pid(before).is_some_and(|pid| pids.contains(&pid)) {
         crate::log!("focus: {exe} is in front already");
-        return open_link(link);
+        return start(link, false);
     }
     // SAFETY: a window handle from the system.
     let minimize_after = main_window(&pids).is_none_or(|w| unsafe { IsIconic(w) }.as_bool());
     // A starting app can take several seconds to show its window.
     let watch = if pids.is_empty() { Duration::from_secs(20) } else { Duration::from_secs(3) };
-    crate::log!("focus: front is {}, {exe} running={} minimize_after={minimize_after}", who(before), !pids.is_empty());
+    let front = who(before);
+    let locked = front.starts_with("LockApp.exe");
+    crate::log!("focus: front is {front}, {exe} running={} minimize_after={minimize_after}", !pids.is_empty());
     let (before, exe) = (before.0 as isize, exe.to_owned()); // a window handle isn't Send; its value is
     std::thread::spawn(move || {
         let before = HWND(before as _);
@@ -117,7 +145,13 @@ pub fn open_link_in_background(link: &str, exe: &str) -> Result<(), String> {
         let front = unsafe { GetForegroundWindow() };
         crate::log!("focus: watch over, front is {}{}", who(front), if front == before { " (as before)" } else { "" });
     });
-    open_link(link)
+    start(link, locked && !pids.is_empty())
+}
+
+/// A play through the CLI damaged the take about 12 s in (2 of 2, 16 Dec), so it only stands in on the lock screen,
+/// where the link's dialogs came from. A Spotify that isn't running can't hang: its link starts it.
+fn start(link: &str, cli: bool) -> Result<(), String> {
+    if cli && link.starts_with("spotify:") && spotify_cli_path().is_some() { spotify_play(link) } else { open_link(link) }
 }
 
 /// "firefox.exe (pid 8812)", for the log.
