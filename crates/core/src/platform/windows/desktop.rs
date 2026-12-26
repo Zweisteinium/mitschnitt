@@ -31,8 +31,6 @@ fn spotify_cli(args: &[&str]) -> Result<String, String> {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
     let mut child = Command::new(spotify_cli_path().ok_or("no spotify_cli.exe (Spotify 1.3.13+)")?)
         .args(args)
         .creation_flags(CREATE_NO_WINDOW)
@@ -67,6 +65,26 @@ fn spotify_cli(args: &[&str]) -> Result<String, String> {
                 return Err("no answer within 2 s".into());
             }
             None => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Asked first (gone within 3 s, 5 of 5), then by force: a Spotify that hangs may not listen.
+pub fn quit(exe: &str) {
+    use std::os::windows::process::CommandExt;
+    use std::time::{Duration, Instant};
+    for force in [false, true] {
+        let mut kill = std::process::Command::new("taskkill");
+        kill.args(["/IM", &format!("{exe}.exe")]).args(force.then_some("/F")).creation_flags(CREATE_NO_WINDOW);
+        crate::log!("quit {exe}, force={force}: {:?}", kill.output().map(|o| o.status.code()));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if app_pids(exe).is_empty() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 }

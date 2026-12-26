@@ -76,7 +76,16 @@ It says "playing", reports 0:00 again every 4.5 s, is silent, and ignores Pause 
 | 25 Nov (twice), 16 Dec (4 times) | 13 to 22 s, then it paused |
 | 16 Nov, 23 Dec | did not recover (4 min and over 3.5 h), on 16 Nov gone with a new Spotify process |
 
-So a run pauses again every 10 s, and after 30 s it stops and asks for a restart of Spotify. Why it hangs is unknown.
+So a run pauses again every 10 s, and after 30 s it restarts Spotify. Why it hangs is unknown.
+
+## Spotify ignores every link (Windows)
+
+On 26 Dec Spotify came to the front for each link but kept showing the song it had loaded, paused: 8 of 8 links in 6 min.
+Play worked all along, and links still didn't after a whole song. Its CLI answered normally, its servers were reachable.
+A new Spotify process took links again at once, on the same PC (up for 9 days) and version. Also seen on 20 Oct.
+
+- Not a link sent too early: links 0.5 to 1.5 s before Spotify's media session was there worked (3 of 3).
+- So a run restarts Spotify after 3 songs in a row that didn't start, once. If no song is recorded after that, it stops.
 
 ## Settled, don't try again
 
@@ -84,3 +93,4 @@ So a run pauses again every 10 s, and after 30 s it stops and asks for a restart
 - Reading a drop from the position alone: 49 good takes were thrown away as "skipped within the song".
 - Repeating Pause without a limit: 3.5 h stuck on one song (23 Dec).
 - Waiting for a song that shows as paused after its link: it needs a Play.
+- Sending more links to a Spotify that ignores them: only a restart helped.

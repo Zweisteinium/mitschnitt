@@ -166,6 +166,44 @@ pub fn ensure_player(profile: &Profile) -> Result<(), String> {
     Err(format!("{} didn't start", profile.name))
 }
 
+/// A Spotify that ignores every link or hangs stays that way until it runs anew (16 Nov, 26 Dec): a run restarts it
+/// once, and stops if no song was recorded since. Seen on Windows only.
+#[derive(Default)]
+struct Trouble {
+    not_started: u32,
+    restarted: bool,
+}
+
+enum Cure {
+    Restart,
+    Stop(&'static str),
+}
+
+impl Trouble {
+    fn after(&mut self, outcome: &Outcome) -> Option<Cure> {
+        match outcome {
+            Outcome::Recorded { .. } => *self = Trouble::default(),
+            Outcome::Failed { detail } if detail == runner::NOT_STARTED => self.not_started += 1,
+            _ => self.not_started = 0,
+        }
+        let why = match outcome {
+            Outcome::Stuck => STUCK,
+            _ if self.not_started == NOT_STARTED_STOP => NOT_STARTING,
+            _ => return None,
+        };
+        self.not_started = 0;
+        let again = std::mem::replace(&mut self.restarted, true);
+        Some(if cfg!(windows) && !again { Cure::Restart } else { Cure::Stop(why) })
+    }
+}
+
+/// The next song's [`attach`] starts it again.
+fn quit_player(host: &dyn Host, _profile: &Profile) {
+    host.detach();
+    #[cfg(windows)]
+    desktop::quit(_profile.exe);
+}
+
 fn show_lagging(snapshot: &Mutex<Snapshot>, host: &dyn Host, lagging: bool) {
     if snapshot.lock().is_ok_and(|s| s.lagging != lagging) {
         publish(snapshot, host, |s| s.lagging = lagging);
@@ -313,7 +351,7 @@ fn echolot_loop(client: &Client, profile: &Profile, out_dir: &Path, shared_host:
     // Spotify's own volume, and crossfade where its settings store isn't read, only show in the recording: held from
     // there until the session runs again.
     let mut hold: Option<&str> = None;
-    let mut not_started = 0;
+    let mut trouble = Trouble::default();
     let mut logged = (DeviceState::Idle, "-".to_owned());
     // The first poll tells Echolot to release what a crashed run had leased.
     let mut fresh = true;
@@ -347,9 +385,9 @@ fn echolot_loop(client: &Client, profile: &Profile, out_dir: &Path, shared_host:
             if in_flight == Some(item.id) {
                 in_flight = None;
             }
+            let cure = trouble.after(&outcome);
             match outcome {
                 Outcome::Recorded { file, note } => {
-                    not_started = 0;
                     let keep_as = file.strip_prefix(&pending_dir).map(Path::to_owned).unwrap_or_else(|_| file.file_name().unwrap_or_default().into());
                     // Survives a close or crash before the upload (see `leftover_uploads`).
                     if let Ok(json) = serde_json::to_string(&Sidecar { item: item.clone(), note: note.clone() }) {
@@ -366,17 +404,19 @@ fn echolot_loop(client: &Client, profile: &Profile, out_dir: &Path, shared_host:
                         // Shows why at once, not up to a minute later: Spotify playing a video on the speakers, say.
                         setup.0 = None;
                     }
-                    if matches!(other, Outcome::Stuck) {
-                        hold = Some(STUCK);
-                        let _ = client.session("pause");
-                    }
                     if let Outcome::Setting { reason } = other {
                         hold = Some(if reason == Reason::Crossfade { CROSSFADE } else { VOLUME });
                     }
-                    not_started = if matches!(&other, Outcome::Failed { detail } if detail == runner::NOT_STARTED) { not_started + 1 } else { 0 };
-                    if not_started == NOT_STARTED_STOP {
-                        hold = Some(NOT_STARTING);
-                        let _ = client.session("pause");
+                    match cure {
+                        Some(Cure::Restart) => {
+                            attached = None;
+                            quit_player(host, profile);
+                        }
+                        Some(Cure::Stop(why)) => {
+                            hold = Some(why);
+                            let _ = client.session("pause");
+                        }
+                        None => {}
                     }
                     host.update(RecorderUpdate::Song { job: job.clone(), result: shown(&other, result).into(), detail: detail.clone(), moved: None });
                     match client.result(&item, result, &detail) {
@@ -449,7 +489,7 @@ fn echolot_loop(client: &Client, profile: &Profile, out_dir: &Path, shared_host:
                     paused_for_sound = false;
                     // Not on every poll: one comes between any two songs, so it never counted to three (26 Dec).
                     if hold.take().is_some() {
-                        not_started = 0;
+                        trouble = Trouble::default();
                     }
                 }
                 publish(snapshot, host, |s| {
@@ -623,7 +663,7 @@ pub fn run_list(export: Export, profile: Profile, out_dir: PathBuf, host: Arc<dy
         .spawn(move || {
             init_thread();
             let (host, snapshot): (&dyn Host, &Mutex<Snapshot>) = (&*host, &snapshot);
-            let attached = match attach(host, &profile, &out_dir.join(PENDING_DIR), &skip) {
+            let mut attached = match attach(host, &profile, &out_dir.join(PENDING_DIR), &skip) {
                 Ok(a) => a,
                 Err(e) => {
                     publish(snapshot, host, |s| {
@@ -633,7 +673,7 @@ pub fn run_list(export: Export, profile: Profile, out_dir: PathBuf, host: Arc<dy
                     return;
                 }
             };
-            let mut not_started = 0;
+            let mut trouble = Trouble::default();
             'jobs: for job in jobs {
                 if pause.load(Ordering::Relaxed) {
                     publish(snapshot, host, |s| {
@@ -669,13 +709,20 @@ pub fn run_list(export: Export, profile: Profile, out_dir: PathBuf, host: Arc<dy
                 };
                 host.update(RecorderUpdate::Song { job, result: shown(&outcome, result).into(), detail: detail.clone(), moved: None });
                 publish(snapshot, host, |s| s.done += 1);
-                if matches!(outcome, Outcome::TookOver { .. } | Outcome::NoSound | Outcome::Stuck | Outcome::Setting { .. }) {
+                if matches!(outcome, Outcome::TookOver { .. } | Outcome::NoSound | Outcome::Setting { .. }) {
                     publish(snapshot, host, |s| s.error = Some(format!("Stopped: {detail}")));
                     break;
                 }
-                not_started = if matches!(&outcome, Outcome::Failed { detail } if detail == runner::NOT_STARTED) { not_started + 1 } else { 0 };
-                if not_started == NOT_STARTED_STOP {
-                    publish(snapshot, host, |s| s.error = Some(format!("Stopped: {NOT_STARTING}")));
+                let stop = match trouble.after(&outcome) {
+                    Some(Cure::Restart) => {
+                        quit_player(host, &profile);
+                        attach(host, &profile, &out_dir.join(PENDING_DIR), &skip).map(|a| attached = a).err()
+                    }
+                    Some(Cure::Stop(why)) => Some(why.to_owned()),
+                    None => None,
+                };
+                if let Some(why) = stop {
+                    publish(snapshot, host, |s| s.error = Some(format!("Stopped: {why}")));
                     break;
                 }
             }
@@ -693,6 +740,20 @@ pub fn run_list(export: Export, profile: Profile, out_dir: PathBuf, host: Arc<dy
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_run_restarts_spotify_once_and_then_stops() {
+        let ignored = Outcome::Failed { detail: runner::NOT_STARTED.into() };
+        let recorded = Outcome::Recorded { file: PathBuf::new(), note: None };
+        let mut t = Trouble::default();
+        let three = |t: &mut Trouble| [0; 3].map(|_| t.after(&ignored)).into_iter().flatten().collect::<Vec<_>>();
+        assert!(matches!(three(&mut t)[..], [Cure::Restart]));
+        assert!(matches!(three(&mut t)[..], [Cure::Stop(NOT_STARTING)]), "no song since the restart");
+        t.after(&recorded);
+        assert!(matches!(t.after(&Outcome::Stuck), Some(Cure::Restart)), "a hang restarts it at once");
+        assert!(matches!(t.after(&Outcome::Stuck), Some(Cure::Stop(STUCK))));
+    }
 
     #[test]
     fn uploads_left_by_a_crash_are_found_again() {
