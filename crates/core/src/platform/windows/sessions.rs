@@ -91,7 +91,6 @@ pub fn listen_volumes() -> Vec<ISimpleAudioVolume> {
     out
 }
 
-/// An active session wins over an idle one.
 /// Every session of the app's processes with its device: playing ones first, ended ones last.
 pub fn app_sessions(tree: &HashSet<u32>) -> Vec<(u32, Endpoint)> {
     let mut found = Vec::new();
