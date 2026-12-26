@@ -496,10 +496,11 @@ impl Passive {
         }
         // After the runner's Play the player showed it playing over 1.5 s late in 14 of 38 Plays (up to 4.4 s,
         // Windows), until then paused or at the old position.
-        if let State::Recording { track, samples, synced, shown, .. } = &mut self.state {
+        if let State::Recording { track, expected, samples, synced, shown, .. } = &mut self.state {
             let elapsed_ms = frames_to_ms(samples.len() / self.channels, self.rate) as i64;
             let playing = m.playing && m.track.as_ref() == Some(track);
-            if playing {
+            // Past the end the repeat already shows 0:00.
+            if playing && samples.len() < *expected * self.channels {
                 let ahead = m.position_ms - elapsed_ms;
                 self.facts.drift = Some(self.facts.drift.map_or((ahead, ahead), |(a, b)| (a.min(ahead), b.max(ahead))));
             }
