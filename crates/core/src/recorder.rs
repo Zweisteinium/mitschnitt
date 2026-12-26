@@ -28,6 +28,7 @@ const NO_SOUND: &str = "no sound: playing on another device?";
 const CROSSFADE: &str = "Crossfade: on in Spotify, it mixes the end of every song. Turn it off (Settings → Playback → Crossfade), then resume.";
 const VOLUME: &str = "Volume: Spotify's own slider is below maximum, it scales every sample. Set it to maximum (the monitor keeps what you hear), then resume.";
 const NOT_STARTING: &str = "Spotify ignores links: 3 songs in a row didn't start. Restart Spotify, then resume.";
+const STUCK: &str = "Spotify hangs and ignores Pause. Restart Spotify, then resume.";
 /// Up to 2 in a row passed on their own (14 to 20 Oct). On 20 Oct Spotify ignored every link after one.
 const NOT_STARTED_STOP: u32 = 3;
 const HEARTBEAT: Duration = Duration::from_secs(10);
@@ -365,6 +366,10 @@ fn echolot_loop(client: &Client, profile: &Profile, out_dir: &Path, shared_host:
                         // Shows why at once, not up to a minute later: Spotify playing a video on the speakers, say.
                         setup.0 = None;
                     }
+                    if matches!(other, Outcome::Stuck) {
+                        hold = Some(STUCK);
+                        let _ = client.session("pause");
+                    }
                     if let Outcome::Setting { reason } = other {
                         hold = Some(if reason == Reason::Crossfade { CROSSFADE } else { VOLUME });
                     }
@@ -532,6 +537,7 @@ fn result_of(outcome: &Outcome) -> (&'static str, String) {
         Outcome::Failed { detail } => ("failed", detail.clone()),
         // Not the song's fault: it goes back without costing a try.
         Outcome::NoSound => ("took_over", NO_SOUND.into()),
+        Outcome::Stuck => ("took_over", STUCK.into()),
         // Echolot pauses the session; the device shows why (Setup).
         Outcome::Setting { reason } => ("took_over", reason.message().into()),
         Outcome::Skipped => ("skipped", "skipped by you".into()),
@@ -661,7 +667,7 @@ pub fn run_list(export: Export, profile: Profile, out_dir: PathBuf, host: Arc<dy
                 };
                 host.update(RecorderUpdate::Song { job, result: shown(&outcome, result).into(), detail: detail.clone(), moved: None });
                 publish(snapshot, host, |s| s.done += 1);
-                if matches!(outcome, Outcome::TookOver { .. } | Outcome::NoSound | Outcome::Setting { .. }) {
+                if matches!(outcome, Outcome::TookOver { .. } | Outcome::NoSound | Outcome::Stuck | Outcome::Setting { .. }) {
                     publish(snapshot, host, |s| s.error = Some(format!("Stopped: {detail}")));
                     break;
                 }

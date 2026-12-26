@@ -23,7 +23,10 @@ pub(crate) const SEEK_WAIT: Duration = Duration::from_secs(1);
 /// A new song may briefly show the previous position.
 const POSITION_SETTLE: Duration = Duration::from_millis(1_500);
 const LENGTH_TOLERANCE_MS: u64 = 2_000;
-const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
+/// Spotify sometimes says "playing" at 0:00, silent, and ignores Pause: 6 times it recovered after 13 to 22 s, twice
+/// (16 Nov, 23 Dec) not for minutes and hours. It was gone with a new Spotify process.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
+const PAUSE_AGAIN: Duration = Duration::from_secs(10);
 /// From the link to playing (Windows, 220 starts, 14 to 19 Oct): mostly under 3 s, single ones up to 6.9 s. Two or more
 /// in a row at 6 s or more (up to 16.9 s) came in four phases only, which held 4 of the 6 clusters of failed starts.
 /// Cause unknown: the last phase began after Spotify sat idle for 75 min, 2.3 h after it was started. With the screen
@@ -85,6 +88,8 @@ pub enum Outcome {
     Failed { detail: String },
     /// The right song plays but no sound reaches this PC.
     NoSound,
+    /// Spotify hangs and ignores Pause: every song would fail the same way.
+    Stuck,
     /// Spotify's crossfade or its volume below maximum: not the song's fault, and every song would fail the same way.
     Setting { reason: Reason },
     Skipped,
@@ -103,7 +108,7 @@ pub enum Written {
 enum Stage {
     Idle { since: Instant },
     /// Something else played: paused, the song opens once the player shows it.
-    Waiting { job: Job, since: Instant, retried: bool },
+    Waiting { job: Job, since: Instant, paused: Instant, retried: bool },
     /// Waiting for the player to show the song. `late`: since when it shows a position beyond the start.
     Starting { job: Job, at: Instant, timeout: Duration, corrections: usize, wrong: Option<Track>, retried: bool, rewound: bool, late: Option<Instant> },
     Playing { job: Job, at: Instant, retried: bool },
@@ -163,10 +168,14 @@ impl Runner {
     /// `media`: what the player shows now. A run has the player: whatever plays is paused.
     pub fn assign(&mut self, job: Job, now: Instant, media: &Media) -> Vec<Action> {
         if media.playing {
-            self.stage = Stage::Waiting { job, since: now, retried: false };
-            return vec![Action::Pause];
+            return self.wait(job, false, now);
         }
         self.open(job, now, media, false)
+    }
+
+    fn wait(&mut self, job: Job, retried: bool, now: Instant) -> Vec<Action> {
+        self.stage = Stage::Waiting { job, since: now, paused: now, retried };
+        vec![Action::Pause]
     }
 
     fn open(&mut self, job: Job, now: Instant, media: &Media, retried: bool) -> Vec<Action> {
@@ -204,20 +213,31 @@ impl Runner {
     pub fn tick(&mut self, now: Instant, media: &Media) -> Vec<Action> {
         match &mut self.stage {
             Stage::Idle { .. } | Stage::Writing { .. } | Stage::Recording { .. } => Vec::new(),
-            Stage::Waiting { job, since, retried } => {
-                let (job, retried) = (job.clone(), *retried);
+            Stage::Waiting { job, since, paused, retried } => {
                 if !media.playing {
+                    let (job, retried) = (job.clone(), *retried);
                     return self.open(job, now, media, retried);
                 }
-                if now.duration_since(*since) < BUSY_TIMEOUT {
-                    return Vec::new();
+                if now.duration_since(*since) >= BUSY_TIMEOUT {
+                    let job = job.clone();
+                    return self.finish(job, Outcome::Stuck, now, true);
                 }
-                self.finish(job, Outcome::Stalled { detail: "Spotify didn't pause".into() }, now, true)
+                if now.duration_since(*paused) >= PAUSE_AGAIN {
+                    *paused = now;
+                    return vec![Action::Pause];
+                }
+                Vec::new()
             }
             Stage::Rewind { job, since, retried, seeked } => {
                 if !*seeked {
                     if now < *since + GAP {
                         return Vec::new();
+                    }
+                    // The pause at the end may fall into Spotify's pause before the repeat and not hold (16 Dec): the
+                    // playing song restarted then had no silence before it.
+                    if media.playing {
+                        let (job, retried) = (job.clone(), *retried);
+                        return self.wait(job, retried, now);
                     }
                     // Windows plays on into the next song after the end: 0:00 would be that one's.
                     if media.track.as_ref().is_some_and(|t| matches(job, t).is_err()) {
@@ -251,10 +271,10 @@ impl Runner {
                 self.finish(job, Outcome::NoSound, now, true)
             }
             Stage::Starting { job, at, timeout, corrections, wrong, retried, rewound, late } => {
-                // Spotify loads a song it stopped a minute before where it left it, paused (9.7 s, measured): it would
-                // wait for the timeout. From the start instead.
-                let resumed = !media.playing && media.position_ms > MAX_START_POSITION_MS && media.track.as_ref().is_some_and(|t| matches(job, t).is_ok());
-                if resumed && !*rewound {
+                // The link may only load the song, paused at 0:00 (11 in a row on 27 Nov) or where it was
+                // left (9.7 s): waiting ran into the timeout. Play from 0:00 instead.
+                let loaded = !media.playing && media.track.as_ref().is_some_and(|t| matches(job, t).is_ok());
+                if loaded && !*rewound {
                     if now.duration_since(*late.get_or_insert(now)) < POSITION_SETTLE {
                         return Vec::new();
                     }
@@ -365,10 +385,7 @@ impl Runner {
                     // The run has the player: a pause, a skip, the volume or a stall (a key that reached the player,
                     // earbuds, buffering) spoilt the take, not the song. Once more from silence.
                     // Another song is loaded then: its link again.
-                    Reason::TrackChanged if !retried => {
-                        self.stage = Stage::Waiting { job, since: now, retried: true };
-                        return vec![Action::Pause];
-                    }
+                    Reason::TrackChanged if !retried => return self.wait(job, true, now),
                     _ if !retried => {
                         self.stage = Stage::Rewind { job, since: now, retried: true, seeked: false };
                         return vec![Action::Pause];
@@ -573,6 +590,15 @@ mod tests {
         r.event(t + Duration::from_secs(455), &end);
         r.written(t + Duration::from_secs(456), damaged(), true);
         assert!(matches!(r.take_done()[0].1, Outcome::Stalled { .. }), "only once");
+        // The pause at the end didn't hold: the repeat plays. Paused again before the restart.
+        let mut r = Runner::new(t - GAP);
+        r.assign(job(), t, &Media::default());
+        r.event(t, &Event::Started(song.clone()));
+        r.event(t + Duration::from_secs(226), &end);
+        r.written(t + Duration::from_secs(227), damaged(), true);
+        assert_eq!(r.tick(t + Duration::from_secs(229), &playing(&song, 2_200)), vec![Action::Pause]);
+        let paused = Media { playing: false, track: Some(song.clone()), position_ms: 2_300 };
+        assert_eq!(r.tick(t + Duration::from_millis(229_500), &paused), vec![Action::Restart]);
         // Spotify played on into the next song meanwhile (Windows): its link, not that song from 0:00.
         let mut r = Runner::new(t - GAP);
         r.assign(job(), t, &Media::default());
@@ -705,10 +731,6 @@ mod tests {
         let other = playing(&track("Mine", "Me", 100_000), 5_000);
         assert!(r.tick(t + Duration::from_secs(1), &other).is_empty(), "it still shows playing for a moment");
         assert_eq!(r.tick(t + Duration::from_secs(2), &Media::default()), vec![Action::Open]);
-        let mut r = Runner::new(t - GAP);
-        r.assign(job(), t, &busy());
-        assert_eq!(r.tick(t + Duration::from_secs(11), &other), vec![Action::Pause]);
-        assert!(matches!(r.take_done()[0].1, Outcome::Stalled { .. }));
     }
 
     #[test]
@@ -762,6 +784,32 @@ mod tests {
         assert_eq!(r.tick(t + Duration::from_millis(2_600), &resumed), vec![Action::Pause], "it may still start on its own");
         assert_eq!(r.tick(t + Duration::from_millis(3_900), &resumed), vec![Action::Restart]);
         assert_eq!(r.tick(t + Duration::from_millis(4_000), &Media { position_ms: 0, ..resumed }), vec![Action::Play]);
+    }
+
+    #[test]
+    fn a_link_that_only_loads_the_song_is_played_from_zero() {
+        let t = Instant::now();
+        let mut r = Runner::new(t - GAP);
+        r.assign(job(), t, &Media::default());
+        let loaded = Media { playing: false, track: Some(track("Feel It", "NYCO", 225_000)), position_ms: 0 };
+        assert!(r.tick(t + Duration::from_secs(1), &loaded).is_empty(), "it may still start on its own");
+        assert_eq!(r.tick(t + Duration::from_millis(2_600), &loaded), vec![Action::Pause]);
+        assert_eq!(r.tick(t + Duration::from_millis(3_900), &loaded), vec![Action::Restart]);
+        assert_eq!(r.tick(t + Duration::from_secs(4), &loaded), vec![Action::Play]);
+    }
+
+    /// 23 Dec: "playing" at 0:00, silent, Pause ignored. The runner paused it every 1.2 s for hours.
+    #[test]
+    fn a_spotify_that_ignores_pause_ends_the_try() {
+        let t = Instant::now();
+        let song = track("Feel It", "NYCO", 225_000);
+        let mut r = Runner::new(t - GAP);
+        r.assign(job(), t, &Media::default());
+        r.tick(t, &playing(&song, 0));
+        r.event(t + Duration::from_secs(5), &Event::Dropped { track: song.clone(), reason: Reason::NoCleanStart });
+        let pauses = (50..400).flat_map(|i| r.tick(t + Duration::from_millis(i * 100), &playing(&song, 0))).count();
+        assert_eq!(pauses, 4, "at once, after 10 and 20 s, and giving up");
+        assert_eq!(r.take_done()[0].1, Outcome::Stuck);
     }
 
     #[test]

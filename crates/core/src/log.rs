@@ -37,6 +37,18 @@ pub fn today() -> String {
     OffsetDateTime::now_utc().to_offset(offset).format(format_description!("[year]-[month]-[day]")).unwrap_or_default()
 }
 
+/// One line per recording attempt, kept for good: what the player reported against what the audio did. The columns are
+/// explained in docs/spotify-timing.md.
+pub fn timing(fields: &str) {
+    let Some((_, offset)) = LOG.get() else { return };
+    let path = path().with_file_name("timings.tsv");
+    let new = !path.exists();
+    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) else { return };
+    let at = OffsetDateTime::now_utc().to_offset(*offset).format(format_description!("[year]-[month]-[day] [hour]:[minute]:[second]")).unwrap_or_default();
+    let header = if new { "time\tos\tapp\tstart\tsound_ms\tlead_ms\tshown_ms\tshown_at_ms\tdrift_min_ms\tdrift_max_ms\tnext_ms\tend_ms\tlength_ms\tresult\tsong\n" } else { "" };
+    let _ = file.write_all(format!("{header}{at}\t{}\t{}\t{fields}\n", std::env::consts::OS, env!("CARGO_PKG_VERSION")).as_bytes());
+}
+
 /// Written at once, so a crash keeps everything before it.
 pub fn line(args: std::fmt::Arguments) {
     let Some((file, offset)) = LOG.get() else { return };

@@ -2,8 +2,11 @@
 //!
 //! A track starts at a silence-to-audio edge (Spotify leaves 10 ms of digital silence when a track is started). A
 //! lossless source played at gain 0.5 arrives as exact 24-bit values; anything off that grid was altered on the way.
+//!
+//! What Spotify reports against what it plays, measured: docs/spotify-timing.md.
 
 use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +49,10 @@ const END_SEARCH_MS: u64 = 50;
 /// stream (a stall) is never taken for it: sound may follow.
 // TODO(windows): measured on Linux only.
 const END_SILENCE_MS: u64 = 200;
+/// Spotify's pause before a repeat-one restart: 500.0 ms of zeros (Windows, 3 of 3), at least 0.5 s on Linux. Found
+/// past the reported length by no more than the recording's leading silence, it proves the end of a start placed early
+/// into silence ("Hey Dj" began 443 ms late after the Play, 16 Dec): that much silence goes, no sound.
+const REPEAT_PAUSE_MS: u64 = 450;
 /// The next title comes earlier still. Measured on Linux (Spotify 1.2.96): 0.12 to 0.18 s before the end when the next
 /// song is from another album (digital silence follows), 1.22 to 1.52 s when it follows gaplessly on the same album.
 /// A skip that late looks the same (neither the position nor the audio tells them apart), so a skip in the last 2 s
@@ -57,6 +64,12 @@ const EARLY_ANNOUNCE_MS: u64 = 2_000;
 /// of fade (2 of 2, Linux, Spotify 1.3.4; 100 ms in earlier runs). A jump is judged on the audio that follows it.
 const JUDGE_MS: u64 = 2_500;
 const CROSSFADE_OFF_MS: u64 = 500;
+/// A seek fades the audio out and in: 178 to 238 ms off the grid (5 of 5, Windows, 16 Dec), 35 ms on Linux.
+const SEEK_FADE_MS: u64 = 20;
+/// Spotify's position report ran 3.0 to 4.8 s behind its audio after a Play or a link, all song long, in bursts (49
+/// drops from 25 Nov to 16 Dec, none with a fade; after a link the sound came before the shown 0:00). Its audio is
+/// right: no fade and the player at most this far behind is a late report, not a seek.
+const REPORT_LAG_MS: i64 = 6_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Track {
@@ -197,12 +210,30 @@ enum State {
     Armed { track: Track, played: u64 },
     /// `tail_off`: off-grid frames past `expected`, counted only if the end search keeps them. `gap`: the first frame
     /// past `expected` without packets; silence from there on proves no end. `tail_empty`: per frame past `expected`,
-    /// whether the player rendered it as an empty buffer. `jump`: the frame and off-grid count where the player jumped,
-    /// while the audio after it is judged ([`JUDGE_MS`]). `shown`: the player showed the track playing.
-    Recording { track: Track, expected: usize, samples: Vec<i32>, off_grid: usize, off_span: Option<(usize, usize)>, tail_off: Vec<usize>, tail_empty: Vec<bool>, gap: Option<usize>, start: u64, jump: Option<(usize, usize)>, synced: bool, shown: bool },
+    /// whether the player rendered it as an empty buffer. `jump`: the frame, off-grid count and position minus recorded
+    /// ms where the player jumped, while the audio after it is judged ([`JUDGE_MS`]). `lag`: how far its position runs
+    /// behind (negative) since a jump without a fade. `shown`: the player showed the track playing. `lead`: frames of
+    /// silence it starts with. `wait`: frames past `expected` recorded before the end is decided.
+    Recording { track: Track, expected: usize, samples: Vec<i32>, off_grid: usize, off_span: Option<(usize, usize)>, tail_off: Vec<usize>, tail_empty: Vec<bool>, gap: Option<usize>, start: u64, jump: Option<(usize, usize, i64)>, lag: i64, synced: bool, shown: bool, lead: usize, wait: usize },
+}
+
+/// For `log::timing`: what the player was told and reported, on the wall clock (without packets, on Linux, frames stand
+/// still).
+#[derive(Default)]
+struct Facts {
+    /// "link" or "play", and when it was sent.
+    asked: Option<(&'static str, Instant)>,
+    sound: Option<Instant>,
+    /// The player first showed the song playing: when, and at which position.
+    shown: Option<(Track, Instant, i64)>,
+    /// Least and most the shown position was ahead of the recorded audio.
+    drift: Option<(i64, i64)>,
+    /// How long before the listed end the next title showed.
+    next_ms: Option<u64>,
 }
 
 pub struct Passive {
+    facts: Facts,
     rate: u32,
     channels: usize,
     inv_gain: f64,
@@ -240,6 +271,7 @@ impl Passive {
     pub fn new(rate: u32, channels: usize, gain: f32) -> Self {
         let ring_frames = ms_to_frames(LOOKBACK_MS, rate);
         Passive {
+            facts: Facts::default(),
             rate,
             channels,
             inv_gain: 1.0 / gain as f64,
@@ -294,7 +326,7 @@ impl Passive {
             }
             self.silent_run = 0;
         }
-        let (rate, judge, crossfade_off) = (self.rate, ms_to_frames(JUDGE_MS, self.rate), ms_to_frames(CROSSFADE_OFF_MS, self.rate));
+        let (rate, judge, crossfade_off, seek_fade) = (self.rate, ms_to_frames(JUDGE_MS, self.rate), ms_to_frames(CROSSFADE_OFF_MS, self.rate), ms_to_frames(SEEK_FADE_MS, self.rate));
         for f in 0..frames {
             let (mut zero, mut off24, mut off16) = (true, false, false);
             for c in 0..ch {
@@ -377,7 +409,7 @@ impl Passive {
                 }
             }
 
-            if let State::Recording { expected, samples, off_grid, off_span, tail_off, tail_empty, jump, .. } = &mut self.state {
+            if let State::Recording { expected, samples, off_grid, off_span, tail_off, tail_empty, jump, lag, wait, .. } = &mut self.state {
                 samples.extend_from_slice(&self.scratch);
                 let i = samples.len() / ch - 1;
                 if i >= *expected {
@@ -389,13 +421,18 @@ impl Passive {
                 } else if off24 {
                     tail_off.push(i);
                 }
-                if let Some((at, off)) = *jump
+                if let Some((at, off, behind)) = *jump
                     && i + 1 >= at + judge
                 {
                     let after = *off_grid + tail_off.len() - off;
                     crate::log!("after the jump: {} ms off the grid", frames_to_ms(after, rate));
-                    self.drop_recording(if after >= crossfade_off { Reason::Crossfade } else { Reason::Seeked }, &mut events);
-                } else if jump.is_none() && samples.len() >= (*expected + self.end_search()) * ch {
+                    if after < seek_fade && (-REPORT_LAG_MS..0).contains(&behind) {
+                        crate::log!("no fade, so no seek: the player's position runs {} ms late", -behind);
+                        (*lag, *jump) = (behind, None);
+                    } else {
+                        self.drop_recording(if after >= crossfade_off { Reason::Crossfade } else { Reason::Seeked }, &mut events);
+                    }
+                } else if jump.is_none() && samples.len() >= (*expected + *wait) * ch {
                     self.complete(&mut events);
                 }
             }
@@ -412,6 +449,10 @@ impl Passive {
                 run = if p == 0 { run + 1 } else { 0 };
                 longest = longest.max(run);
             }
+            // A Spotify that hangs shows the song from 0:00 again every 4.5 s, silent (1222 lines on 23 Dec).
+            if peak == 0 && self.done.as_ref() == Some(&track) {
+                return events;
+            }
             crate::log!(
                 "no clean start for \"{}\": silence ended {} ms from where the position puts its start; last {} ms: peak {:.1} dBFS, longest silence {} ms",
                 track.title,
@@ -420,6 +461,7 @@ impl Passive {
                 20.0 * (peak as f64 / 8_388_608.0).log10(),
                 frames_to_ms(longest, self.rate)
             );
+            self.note(&track, 0, None, "NoCleanStart");
             self.done = Some(track.clone());
             events.push(Event::Dropped { track, reason: Reason::NoCleanStart });
         }
@@ -428,6 +470,18 @@ impl Passive {
 
     pub fn media(&mut self, m: Media) -> Vec<Event> {
         let mut events = Vec::new();
+        if let (true, Some(t)) = (m.playing, &m.track)
+            && self.facts.shown.as_ref().is_none_or(|(s, ..)| !s.same_song(t))
+            && !self.ending()
+        {
+            if let State::Recording { track, expected, samples, .. } = &self.state
+                && !track.same_song(t)
+            {
+                self.facts.next_ms.get_or_insert(frames_to_ms(expected.saturating_sub(samples.len() / self.channels), self.rate));
+            } else {
+                self.facts.shown = Some((t.clone(), Instant::now(), m.position_ms));
+            }
+        }
         // Spotify corrected the length of the playing track 1.5 s in (239000 -> 239370 ms, measured).
         if let (State::Recording { track, expected, .. }, Some(shown)) = (&mut self.state, &m.track)
             && shown != track
@@ -445,12 +499,16 @@ impl Passive {
         if let State::Recording { track, samples, synced, shown, .. } = &mut self.state {
             let elapsed_ms = frames_to_ms(samples.len() / self.channels, self.rate) as i64;
             let playing = m.playing && m.track.as_ref() == Some(track);
+            if playing {
+                let ahead = m.position_ms - elapsed_ms;
+                self.facts.drift = Some(self.facts.drift.map_or((ahead, ahead), |(a, b)| (a.min(ahead), b.max(ahead))));
+            }
             *shown |= playing;
             *synced |= playing && (m.position_ms - elapsed_ms).abs() <= SEEK_TOLERANCE_MS;
         }
         match &self.state {
             // A real pause at the end still ends it: the audio stops (silent packets, an underrun).
-            State::Recording { track, expected, samples, off_grid, tail_off, jump, synced, shown, .. } if frames_to_ms(expected.saturating_sub(samples.len() / self.channels), self.rate) > END_MARGIN_MS => {
+            State::Recording { track, expected, samples, off_grid, tail_off, jump, lag, synced, shown, .. } if frames_to_ms(expected.saturating_sub(samples.len() / self.channels), self.rate) > END_MARGIN_MS => {
                 let recorded = samples.len() / self.channels;
                 let (elapsed_ms, left_ms) = (frames_to_ms(recorded, self.rate) as i64, frames_to_ms(expected - recorded, self.rate));
                 // No track at all: its metadata is being updated (seen 35 s before the end); a real change shows the
@@ -466,7 +524,7 @@ impl Passive {
                         crate::log!("track changed with {left_ms} ms left: recording {track:?}, the player shows {shown:?} at {} ms", m.position_ms);
                         self.drop_recording(Reason::TrackChanged, &mut events);
                     }
-                } else if *synced && m.track.is_some() && jump.is_none() && (m.position_ms - elapsed_ms).abs() > SEEK_TOLERANCE_MS {
+                } else if *synced && m.track.is_some() && jump.is_none() && (m.position_ms - elapsed_ms - lag).abs() > SEEK_TOLERANCE_MS {
                     crate::log!("seeked with {left_ms} ms left: recorded {elapsed_ms} ms, the player is at {} ms", m.position_ms);
                     // Audio off the grid already (a lossy stream, the app volume moved) can't show a crossfade.
                     let judge = ms_to_frames(JUDGE_MS, self.rate);
@@ -474,7 +532,7 @@ impl Passive {
                     if before >= ms_to_frames(CROSSFADE_OFF_MS, self.rate) {
                         self.drop_recording(Reason::Seeked, &mut events);
                     } else {
-                        let mark = (recorded, *off_grid + tail_off.len());
+                        let mark = (recorded, *off_grid + tail_off.len(), m.position_ms - elapsed_ms);
                         if let State::Recording { jump, .. } = &mut self.state {
                             *jump = Some(mark);
                         }
@@ -514,6 +572,7 @@ impl Passive {
     pub fn forget_starts(&mut self) {
         self.starts.clear();
         self.requested = true;
+        self.facts = Facts { asked: Some(("link", Instant::now())), ..Facts::default() };
     }
 
     /// The runner opens the song again: one just dropped from it may start over. Without this the retry after a
@@ -527,6 +586,7 @@ impl Passive {
     pub fn arm(&mut self, track: Track) {
         if !self.recording() {
             self.state = State::Armed { track, played: self.frame };
+            self.facts = Facts { asked: Some(("play", Instant::now())), ..Facts::default() };
         }
     }
 
@@ -617,11 +677,16 @@ impl Passive {
         self.starts.retain(|s| *s > start);
         self.requested = false;
         events.push(Event::Started(track.clone()));
-        let complete = samples.len() >= (expected + self.end_search()) * self.channels;
+        let wait = self.end_search();
+        let complete = samples.len() >= (expected + wait) * self.channels;
         let tail_empty = vec![false; (samples.len() / self.channels).saturating_sub(expected)];
+        let lead = samples.chunks_exact(self.channels).take_while(|f| f.iter().all(|v| *v == 0)).count();
+        let sounding = frames_to_ms((self.frame - start) as usize - lead.min((self.frame - start) as usize), self.rate);
+        self.facts.sound = Instant::now().checked_sub(Duration::from_millis(sounding));
+        (self.facts.drift, self.facts.next_ms) = (None, None);
         // Started from what the player showed playing, or armed before it shows it.
         let shown = !matches!(self.state, State::Armed { .. });
-        self.state = State::Recording { track, expected, samples, off_grid, off_span, tail_off, tail_empty, gap: None, start, jump: None, synced, shown };
+        self.state = State::Recording { track, expected, samples, off_grid, off_span, tail_off, tail_empty, gap: None, start, jump: None, lag: 0, synced, shown, lead, wait };
         if complete {
             self.complete(events);
         }
@@ -640,8 +705,8 @@ impl Passive {
     /// The player stopped after the song and its stream with it (Linux sends nothing then): the rest is silence.
     pub fn stream_stopped(&mut self) -> Vec<Event> {
         match &self.state {
-            State::Recording { expected, samples, .. } if self.ending() => {
-                let missing = (expected + self.end_search()).saturating_sub(samples.len() / self.channels);
+            State::Recording { expected, samples, wait, .. } if self.ending() => {
+                let missing = (expected + wait).saturating_sub(samples.len() / self.channels);
                 self.push(&vec![0.0; missing * self.channels], missing, 0)
             }
             _ => Vec::new(),
@@ -649,38 +714,54 @@ impl Passive {
     }
 
     fn complete(&mut self, events: &mut Vec<Event>) {
-        if let State::Recording { track, expected, mut samples, mut off_grid, mut off_span, tail_off, tail_empty, gap, .. } = std::mem::replace(&mut self.state, State::Idle) {
-            let (ch, min, played) = (self.channels, ms_to_frames(END_SILENCE_MS, self.rate), ms_to_frames(MIN_SILENCE_MS, self.rate));
-            let before_gap = gap.unwrap_or(usize::MAX);
-            // Spotify's pause may begin as an empty buffer (11.6 ms seen), but it ends in played zeros: a late buffer
-            // followed by sound does not.
-            let empty = |f: usize| tail_empty.get(f - expected).copied().unwrap_or(false);
-            let silent_from = |f: usize| {
-                f + min <= before_gap
-                    && samples.get(f * ch..(f + min) * ch).is_some_and(|s| s.iter().all(|v| *v == 0))
-                    && (f + min - played..f + min).all(|i| !empty(i))
-            };
-            let end = (expected..=expected + ms_to_frames(END_SEARCH_MS, self.rate)).find(|f| silent_from(*f));
-            let cut = end.unwrap_or(expected);
-            samples.truncate(cut * ch);
-            for i in tail_off.into_iter().filter(|i| *i < cut) {
-                off_grid += 1;
-                off_span = Some(off_span.map_or((i, i), |(a, _)| (a, i)));
+        let (ch, min, played) = (self.channels, ms_to_frames(END_SILENCE_MS, self.rate), ms_to_frames(MIN_SILENCE_MS, self.rate));
+        let (search, pause) = (ms_to_frames(END_SEARCH_MS, self.rate), ms_to_frames(REPEAT_PAUSE_MS, self.rate));
+        let State::Recording { expected, samples, tail_empty, gap, lead, wait, .. } = &mut self.state else { return };
+        let (expected, lead, before_gap) = (*expected, *lead, gap.unwrap_or(usize::MAX));
+        // Spotify's pause may begin as an empty buffer (11.6 ms seen), but it ends in played zeros: a late buffer
+        // followed by sound does not.
+        let empty = |f: usize| tail_empty.get(f - expected).copied().unwrap_or(false);
+        let silent_from = |f: usize, len: usize| {
+            f + len <= before_gap
+                && samples.get(f * ch..(f + len) * ch).is_some_and(|s| s.iter().all(|v| *v == 0))
+                && (f + len - played..f + len).all(|i| !empty(i))
+        };
+        // (end, leading frames that weren't the song's)
+        let mut end = (expected..=expected + search).find(|f| silent_from(*f, min)).map(|f| (f, 0));
+        if end.is_none() && lead > 0 {
+            if *wait < lead + search + pause {
+                *wait = lead + search + pause;
+                return;
             }
-            crate::log!("end of {:?}: {}", track.title, match end {
-                Some(f) => format!("silence {} ms past the reported length", frames_to_ms(f - expected, self.rate)),
-                None => "no silence after the reported length".into(),
-            });
-            self.done = Some(track.clone());
-            events.push(Event::Completed { track, samples, off_grid, off_span, end_proven: end.is_some() });
+            end = (expected..=expected + lead + search).find(|f| silent_from(*f, pause)).map(|f| (f, (f - expected).min(lead)));
         }
+        let State::Recording { track, mut samples, mut off_grid, mut off_span, tail_off, .. } = std::mem::replace(&mut self.state, State::Idle) else { unreachable!() };
+        let (cut, shift) = end.unwrap_or((expected, 0));
+        samples.truncate(cut * ch);
+        samples.drain(..shift * ch);
+        for i in tail_off.into_iter().filter(|i| *i < cut) {
+            off_grid += 1;
+            off_span = Some(off_span.map_or((i, i), |(a, _)| (a, i)));
+        }
+        // Silence is never off the grid.
+        let off_span = off_span.map(|(a, b)| (a - shift, b - shift));
+        let ms = |f: usize| frames_to_ms(f, self.rate);
+        crate::log!("end of {:?}: {}", track.title, match end {
+            Some((f, 0)) => format!("silence {} ms past the reported length", ms(f - expected)),
+            Some((f, shift)) => format!("Spotify's pause {} ms past the reported length, after {} ms of silence that weren't the song's", ms(f - expected), ms(shift)),
+            None => "no silence after the reported length".into(),
+        });
+        self.note(&track, lead, end.map(|(f, _)| ms(f - expected)), if end.is_some() { "recorded" } else { "end not proven" });
+        self.done = Some(track.clone());
+        events.push(Event::Completed { track, samples, off_grid, off_span, end_proven: end.is_some() });
     }
 
     fn drop_recording(&mut self, reason: Reason, events: &mut Vec<Event>) {
         if !self.recording() {
             return;
         }
-        let State::Recording { track, samples, start, .. } = std::mem::replace(&mut self.state, State::Idle) else { unreachable!() };
+        let State::Recording { track, samples, start, lead, .. } = std::mem::replace(&mut self.state, State::Idle) else { unreachable!() };
+        self.note(&track, lead, None, &format!("{reason:?} at {} ms", frames_to_ms(samples.len() / self.channels, self.rate)));
         let early = frames_to_ms(samples.len() / self.channels, self.rate) < RELEASE_START_MS;
         if reason == Reason::TrackChanged && early && start >= self.ring_first {
             let at = self.starts.partition_point(|s| *s < start);
@@ -688,6 +769,29 @@ impl Passive {
         }
         self.done = Some(track.clone());
         events.push(Event::Dropped { track, reason });
+    }
+
+    fn note(&mut self, track: &Track, lead: usize, end_ms: Option<u64>, result: &str) {
+        let f = std::mem::take(&mut self.facts);
+        // Signed: the player often shows a song only after its sound, sometimes before.
+        let after = |t: Instant, from: Instant| t.checked_duration_since(from).map_or_else(|| -(from.duration_since(t).as_millis() as i64), |d| d.as_millis() as i64);
+        let shown = f.shown.filter(|(t, ..)| t.same_song(track));
+        let text = |v: Option<i64>| v.map(|v| v.to_string()).unwrap_or_default();
+        let fields = [
+            f.asked.map_or("hand", |(how, _)| how).to_owned(),
+            text(f.asked.zip(f.sound).map(|((_, asked), sound)| after(sound, asked))),
+            text(f.sound.map(|_| frames_to_ms(lead, self.rate) as i64)),
+            text(shown.as_ref().zip(f.sound).map(|((_, at, _), sound)| after(*at, sound))),
+            text(shown.map(|(_, _, position)| position)),
+            text(f.drift.map(|(a, _)| a)),
+            text(f.drift.map(|(_, b)| b)),
+            text(f.next_ms.map(|v| v as i64)),
+            text(end_ms.map(|v| v as i64)),
+            track.duration_ms.to_string(),
+            result.to_owned(),
+            format!("{} - {}", track.artist, track.title),
+        ];
+        crate::log::timing(&fields.join("\t"));
     }
 
     /// Undoes the gain and rounds to 24 bit; `true` when the value already was exact.
@@ -792,6 +896,29 @@ mod tests {
         assert!(proven);
         assert_eq!(samples.len(), ms_to_frames(1_000, RATE) * 2);
         assert_eq!(samples[..orig.len()], orig[..]);
+    }
+
+    /// "Hey Dj" (16 Dec): the take began 443 ms before the song's sound, so Spotify's pause before the repeat came 443 ms
+    /// past the listed length. It proves the end, and only the silence goes; a shorter gap is no pause.
+    #[test]
+    fn a_start_early_by_silence_ends_at_spotifys_pause_before_the_repeat() {
+        let t = track(1_000);
+        let (orig, raw) = master(ms_to_frames(1_000, RATE), 21);
+        let early = ms_to_frames(443, RATE);
+        for (gap, proven) in [(500, true), (300, false)] {
+            let mut p = Passive::new(RATE, 2, GAIN);
+            let mut ev = p.media(playing(&t, 0));
+            silence(&mut p, 300, &mut ev);
+            ev.extend(p.push(&vec![0.0; early * 2], early, 0));
+            feed(&mut p, &raw, &mut ev);
+            zeros(&mut p, gap, &mut ev);
+            feed(&mut p, &raw, &mut ev);
+            let (samples, end_proven) = completed(&ev);
+            assert_eq!(end_proven, proven, "{gap} ms");
+            if proven {
+                assert_eq!(samples[..], orig[..]);
+            }
+        }
     }
 
     /// A pause inside the song right at its listed length, with sound after it, is not the end.
@@ -944,7 +1071,7 @@ mod tests {
         silence(&mut p, 300, &mut ev); // stream not running: "no data" packets
         ev.extend(p.push(&vec![0.0; lead * 2], lead, 0)); // stream starts: rendered zeros ...
         feed(&mut p, &raw_body, &mut ev); // ... then the music
-        silence(&mut p, 300, &mut ev);
+        silence(&mut p, 600, &mut ev);
         let done = completed(&ev).0;
         assert!(done[..lead * 2].iter().all(|s| *s == 0), "leading silence kept");
         assert_eq!(done[lead * 2..], body[..], "then the master, exactly");
@@ -1204,6 +1331,34 @@ mod tests {
             feed(&mut p, &after, &mut ev);
             assert_eq!(dropped(&ev), reason, "{ev:?}");
             assert_eq!(decided_at_once, after.is_empty(), "judged on the audio after the jump");
+        }
+    }
+
+    /// 16 Dec: Spotify's position ran 3 to 5 s behind its audio after Plays, every such jump without a fade; a real
+    /// seek left 187 ms off the grid.
+    #[test]
+    fn a_late_position_without_a_fade_is_no_seek() {
+        let t = track(30_000);
+        let (_, raw) = master(ms_to_frames(8_000, RATE), 3);
+        let on = |ms: u64| master(ms_to_frames(ms, RATE), 5).1;
+        let fade = || master(ms_to_frames(200, RATE), 5).1.iter().map(|x| x * 0.7).collect::<Vec<f32>>();
+        for (shown, kept) in [(4_400, true), (1_000, false)] {
+            let mut p = Passive::new(RATE, 2, GAIN);
+            let mut ev = p.media(playing(&t, 0));
+            silence(&mut p, 100, &mut ev);
+            feed(&mut p, &raw, &mut ev);
+            ev.extend(p.media(playing(&t, shown)));
+            feed(&mut p, &on(JUDGE_MS), &mut ev);
+            assert_eq!(p.recording(), kept, "shown at {shown} ms: {ev:?}");
+            if kept {
+                // Just as late later on: no jump. A real seek still is one.
+                ev.extend(p.media(playing(&t, shown + JUDGE_MS as i64)));
+                feed(&mut p, &on(JUDGE_MS), &mut ev);
+                assert!(p.recording(), "{ev:?}");
+                ev.extend(p.media(playing(&t, 20_000)));
+                feed(&mut p, &[fade(), on(JUDGE_MS)].concat(), &mut ev);
+                assert!(ev.iter().any(|e| matches!(e, Event::Dropped { reason: Reason::Seeked, .. })), "{ev:?}");
+            }
         }
     }
 
