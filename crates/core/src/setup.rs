@@ -35,8 +35,8 @@ const KNOWN_KEYS: &[&str] = &[
 
 /// Settings Spotify moves from prefs into its playback-settings store, one by one per account: the marker it then
 /// leaves in prefs, the setting's name, and its field in the store (FieldId in the client's
-/// playback_settings_esperanto_service.proto, 1.3.13). Normalize's and the equalizer's markers are in 1.3.13 but weren't
-/// written yet: moved without them, a missing `normalize_v2` would read as on and pause every run.
+/// playback_settings_esperanto_service.proto, 1.3.14). By 1.3.14 all of them had moved on one PC. Automix and
+/// auto-adjust have neither a marker nor a field there.
 const MOVES: &[(&str, &str, u64)] = &[
     ("audio.non_metered_quality_migrated_to_playback_settings", "Streaming quality", 1),
     ("audio.crossfade_migrated_to_ps", "Crossfade", 10),
@@ -54,7 +54,7 @@ pub fn fix(action: &str, profile: &Profile) -> Result<String, String> {
     match action {
         "spotify_keys" => {
             // Added to: unknown keys come and go with the user's settings, and must not warn again when back.
-            let mut noted = noted().unwrap_or_default();
+            let mut noted = noted();
             for (id, _) in changes(&read_prefs(), &read_playback_settings()) {
                 if !noted.contains(&id) {
                     noted.push(id);
@@ -67,64 +67,42 @@ pub fn fix(action: &str, profile: &Profile) -> Result<String, String> {
     }
 }
 
-/// What Spotify changed about its settings, by an id to note it under.
-enum Change {
-    /// A move Mitschnitt follows.
-    Moved(&'static str),
-    /// Unknown to Mitschnitt, or a move it can't follow.
-    Unexpected(String),
-}
-
-/// Markers of moves and settings Mitschnitt doesn't know in prefs, and fields it doesn't know in the store. Settings it
-/// knows appear and vanish as they're changed (Spotify writes only those off their default): no change of Spotify's.
-fn changes(prefs: &str, store: &Store) -> Vec<(String, Change)> {
+/// What Spotify changed about its settings that Mitschnitt doesn't know or can't follow, by an id to note it under:
+/// settings and markers in prefs, fields in the store. Settings it knows appear and vanish as they're changed (Spotify
+/// writes only those off their default): no change of Spotify's.
+fn changes(prefs: &str, store: &Store) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for key in prefs.lines().filter_map(|l| l.split_once('=').map(|(k, _)| k.trim())) {
         if let Some(&(_, name, field)) = MOVES.iter().find(|m| m.0 == key) {
-            // No store found (Linux, the Microsoft Store app): the setting's own check asks to look by hand.
-            if store.is_empty() {
-                continue;
+            // No store at all (Linux, the Microsoft Store app): the setting's own check asks to look by hand.
+            if !store.is_empty() && store.get(&field).copied().flatten().is_none() {
+                out.push((format!("{key} unreadable"), format!("{name} moved where Mitschnitt can't read it")));
             }
-            out.push(match store.get(&field).is_some_and(Option::is_some) {
-                true => (key.to_owned(), Change::Moved(name)),
-                false => (format!("{key} unreadable"), Change::Unexpected(format!("{name} moved where Mitschnitt can't read it"))),
-            });
         } else if (key.starts_with("audio.") || key.contains("_migrated")) && !KNOWN_KEYS.contains(&key) {
-            out.push((key.to_owned(), Change::Unexpected(key.to_owned())));
+            out.push((key.to_owned(), key.to_owned()));
         }
     }
     let mut fields: Vec<u64> = store.keys().copied().filter(|f| !STORE_FIELDS.contains(f)).collect();
     fields.sort_unstable();
-    out.extend(fields.into_iter().map(|f| (format!("store field {f}"), Change::Unexpected(format!("a new setting in its settings store (field {f})")))));
+    out.extend(fields.into_iter().map(|f| (format!("store field {f}"), format!("a new setting in its settings store (field {f})"))));
     out
 }
 
-/// The changes not noted yet: unexpected ones as a warning, else moves as a note.
-fn notices(changes: &[(String, Change)], noted: &[String]) -> Option<Check> {
-    let (mut unexpected, mut moved) = (Vec::new(), Vec::new());
-    for (_, change) in changes.iter().filter(|(id, _)| !noted.contains(id)) {
-        match change {
-            Change::Moved(name) => moved.push(*name),
-            Change::Unexpected(what) => unexpected.push(what.as_str()),
-        }
-    }
-    if !unexpected.is_empty() {
-        let detail = format!("Spotify changed its settings ({}): a setting may have moved where Mitschnitt can't read it. Check Spotify's Playback and Audio quality settings.", unexpected.join(", "));
-        Some(check("spotify_keys", "Spotify settings", State::Warn, detail, Some("spotify_keys")))
-    } else if !moved.is_empty() {
-        let detail = format!("Spotify moved {} to a new place in its settings. Mitschnitt knows the new place – nothing to do.", moved.join(", "));
-        Some(check("spotify_moved", "Spotify settings", State::Ok, detail, Some("spotify_keys")))
-    } else {
-        None
-    }
+/// The changes not noted yet.
+fn warning(changes: &[(String, String)], noted: &[String]) -> Option<Check> {
+    let new: Vec<&str> = changes.iter().filter(|(id, _)| !noted.contains(id)).map(|(_, what)| what.as_str()).collect();
+    (!new.is_empty()).then(|| {
+        let detail = format!("Spotify changed its settings ({}): a setting may have moved where Mitschnitt can't read it. Check Spotify's Playback and Audio quality settings.", new.join(", "));
+        check("spotify_keys", "Spotify settings", State::Warn, detail, Some("spotify_keys"))
+    })
 }
 
 fn noted_path() -> PathBuf {
     crate::settings::state_dir().join("spotify-settings.json")
 }
 
-fn noted() -> Option<Vec<String>> {
-    std::fs::read_to_string(noted_path()).ok().map(|json| serde_json::from_str(&json).unwrap_or_default())
+fn noted() -> Vec<String> {
+    std::fs::read_to_string(noted_path()).ok().and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
 }
 
 fn note(ids: &[String]) -> Result<(), String> {
@@ -163,14 +141,7 @@ pub(crate) fn check(id: &'static str, title: &'static str, state: State, detail:
 pub(crate) fn spotify_checks() -> Vec<Check> {
     let (prefs, store) = (read_prefs(), read_playback_settings());
     let mut out = spotify_settings(&prefs, &store);
-    let changes = changes(&prefs, &store);
-    // First run: the moves so far are the baseline, the unexpected still show.
-    let noted = noted().unwrap_or_else(|| {
-        let moves: Vec<String> = changes.iter().filter(|c| matches!(c.1, Change::Moved(_))).map(|c| c.0.clone()).collect();
-        let _ = note(&moves);
-        moves
-    });
-    out.extend(notices(&changes, &noted));
+    out.extend(warning(&changes(&prefs, &store), &noted()));
     out
 }
 
@@ -347,32 +318,20 @@ fn spotify_prefs() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn spotifys_known_moves_are_a_note_anything_else_a_warning_each_shown_once() {
-        use super::{Change, HashMap, State, changes, notices};
+    fn a_change_mitschnitt_cant_follow_warns_once_a_known_move_never() {
+        use super::{HashMap, State, changes, warning};
         let store = HashMap::from([(1, Some(5)), (10, Some(0)), (24, Some(1))]);
         let prefs = "audio.normalize_v2=false\naudio.crossfade.time_v2=6000\nconnect.dial_devices=\"[]\"\naudio.crossfade_migrated_to_ps=true\n\
             audio.non_metered_quality_migrated_to_playback_settings=true\naudio.normalization_migrated_to_ps=true\naudio.loudness_v3=true\n\
             ui.track_notifications_migrated_to_ps=true\n";
         let found = changes(prefs, &store);
-        let ids: Vec<&str> = found.iter().map(|c| c.0.as_str()).collect();
-        assert_eq!(ids, [
-            "audio.crossfade_migrated_to_ps",
-            "audio.non_metered_quality_migrated_to_playback_settings",
-            "audio.normalization_migrated_to_ps unreadable",
-            "audio.loudness_v3",
-            "ui.track_notifications_migrated_to_ps",
-            "store field 24",
-        ]);
+        let ids: Vec<String> = found.iter().map(|c| c.0.clone()).collect();
+        assert_eq!(ids, ["audio.normalization_migrated_to_ps unreadable", "audio.loudness_v3", "ui.track_notifications_migrated_to_ps", "store field 24"]);
 
-        let warning = notices(&found, &[]).unwrap();
-        assert_eq!((warning.id, warning.state), ("spotify_keys", State::Warn));
-        assert!(["Normalize volume moved where", "audio.loudness_v3", "field 24"].iter().all(|w| warning.detail.contains(w)), "{}", warning.detail);
-        let unexpected: Vec<String> = found.iter().filter(|c| matches!(c.1, Change::Unexpected(_))).map(|c| c.0.clone()).collect();
-        let note = notices(&found, &unexpected).unwrap();
-        assert_eq!((note.id, note.state), ("spotify_moved", State::Ok));
-        assert!(note.detail.contains("Crossfade, Streaming quality"), "{}", note.detail);
-        let all: Vec<String> = found.iter().map(|c| c.0.clone()).collect();
-        assert!(notices(&found, &all).is_none());
+        let shown = warning(&found, &[]).unwrap();
+        assert_eq!((shown.id, shown.state), ("spotify_keys", State::Warn));
+        assert!(["Normalize volume moved where", "audio.loudness_v3", "field 24"].iter().all(|w| shown.detail.contains(w)), "{}", shown.detail);
+        assert!(warning(&found, &ids).is_none());
         // Without a store (Linux) the moved setting's own check asks to look, no card.
         assert!(changes("audio.crossfade_migrated_to_ps=true\n", &HashMap::new()).is_empty());
     }
